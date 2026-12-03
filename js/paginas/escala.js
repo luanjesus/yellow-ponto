@@ -125,7 +125,7 @@ function telaDiaEscala(fid, d) {
     <button class="btn btn-ghost btn-sm" data-fechar aria-label="Fechar">${icon("x")}</button></div>
     ${avisoDiaEditavel(f, d, fer)}`;
   if (!edit) return head + `<div class="card stack" style="gap:6px">${textoEscala(f, d)}${e?.observacao ? `<p class="small muted">${esc(e.observacao)}</p>` : ""}
-    <p class="small muted">${d < hojeISO() ? "Dia que já passou." : "Só Admin loja, Admin ou Super admin mudam a escala."}</p></div>`;
+    <p class="small muted">${d < hojeISO() ? "Dia que já passou." : "Só Gestor, Admin ou Super admin mudam a escala."}</p></div>`;
   return head + `<form class="form" id="form-escala" data-f="${fid}" data-d="${d}" novalidate>
     <div class="seg" role="group" aria-label="Tipo do dia"><button type="button" data-e-tipo="trabalho" aria-pressed="${!folga}">Trabalho</button><button type="button" data-e-tipo="folga" aria-pressed="${folga}">Folga</button></div>
     <input type="hidden" id="e-folga" value="${folga ? "1" : ""}">

@@ -52,7 +52,6 @@ document.addEventListener("click", async (ev) => {
     if (t.id === "marc-continuar") { comecarCaptura(); return; }
     if (t.id === "gps-tentar") { lerLocalMarcacao(); return; }
     if (t.id === "cam-tentar") { abrirCamera(); return; }
-    if (t.id === "cam-trocar" && st.marc) { st.marc.lado = st.marc.lado === "environment" ? "user" : "environment"; abrirCamera(); return; }
     if (t.id === "cam-foto") { await capturarFoto(); return; }
     if (t.id === "cam-outra") { st.marc.foto = null; abrirCamera(); return; }
     if (t.id === "marc-registrar") { await enviarMarcacao(true); return; }
@@ -157,10 +156,6 @@ document.addEventListener("change", (ev) => {
 });
 document.addEventListener("input", (ev) => {
   if (ev.target.id === "busca-col") { st.buscaCol = ev.target.value; const pos = ev.target.selectionStart; render(); const b = $("#busca-col"); b.focus(); b.setSelectionRange(pos, pos); }
-  if (ev.target.id === "cpf-conf") {
-    const d = soDigitos(ev.target.value).slice(0, 11);
-    ev.target.value = d.length > 9 ? `${d.slice(0,3)}.${d.slice(3,6)}.${d.slice(6,9)}-${d.slice(9)}` : d.length > 6 ? `${d.slice(0,3)}.${d.slice(3,6)}.${d.slice(6)}` : d.length > 3 ? `${d.slice(0,3)}.${d.slice(3)}` : d;
-  }
   if (ev.target.id === "c-cpf") {
     const d = soDigitos(ev.target.value).slice(0, 11);
     ev.target.value = d.length > 9 ? `${d.slice(0,3)}.${d.slice(3,6)}.${d.slice(6,9)}-${d.slice(9)}` : d.length > 6 ? `${d.slice(0,3)}.${d.slice(3,6)}.${d.slice(6)}` : d.length > 3 ? `${d.slice(0,3)}.${d.slice(3)}` : d;
@@ -195,26 +190,6 @@ document.addEventListener("submit", async (ev) => {
     st.carregando = true; render();
     try { await carregar(); toast("Senha criada"); } catch (e) { st.ctx = null; st.erroLogin = "Senha criada, mas não foi possível abrir o app: " + traduzErro(e) + " Entre de novo com a nova senha."; }
     st.carregando = false; render(); if (st.ctx && !st.ctx.desligado) atualizarGPS();
-    return;
-  }
-  if (ev.target.id === "form-confirmar-cpf") {
-    const er = $("#cpf-conf-erro"); er.hidden = true; const falha = (m) => { er.innerHTML = m; er.hidden = false; };
-    const cpf = soDigitos($("#cpf-conf").value);
-    if (cpf.length !== 11) return falha("Digite os 11 números do CPF.");
-    const btn = ev.target.querySelector("button[type=submit]"); btn.disabled = true; btn.textContent = "Conferindo…";
-    let r;
-    try { r = await api.confirmarCpf(cpf); } catch (e) { btn.disabled = false; btn.textContent = "Confirmar"; return falha(esc(traduzErro(e))); }
-    if (!r?.ok) {
-      btn.textContent = "Confirmar";
-      if (r?.bloqueado_ate) { st.ctx.cpfBloqueadoAte = r.bloqueado_ate; render(); return; }
-      btn.disabled = false; $("#cpf-conf").value = ""; $("#cpf-conf").focus();
-      return falha(`Este CPF não é o do seu cadastro.${r?.restantes ? ` Você ainda tem ${r.restantes} tentativa${r.restantes > 1 ? "s" : ""}.` : ""}`);
-    }
-    st.carregando = true; render();
-    try { await carregar(); toast("Pronto, obrigado!"); } catch (e) { st.ctx = null; st.erroLogin = traduzErro(e); }
-    st.carregando = false;
-    if (st.ctx) await abrirTela(telaDoEndereco() || st.tela); else render();
-    if (st.ctx && !st.ctx.desligado) atualizarGPS();
     return;
   }
   if (ev.target.id === "form-login") {

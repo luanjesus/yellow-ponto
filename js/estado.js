@@ -45,7 +45,6 @@ function render() {
   if (st.carregando) { app.innerHTML = `<div class="shell"><div class="carregando" role="status"><div><div class="spin" aria-hidden="true"></div>Carregando…</div></div></div>`; return; }
   if (!st.ctx) { app.innerHTML = telaLogin(); return; }
   if (st.ctx.precisaTrocarSenha) { app.innerHTML = telaTrocarSenha(false); return; }
-  if (st.ctx.precisaCpf && !st.ctx.desligado) { app.innerHTML = telaConfirmarCpf(); return; }
   if (st.ctx.desligado) { app.innerHTML = telaDesligado(); return; }
   const tabs = abas();
   if (!tabs.some((t) => t[0] === st.tela)) { st.tela = tabs[0]?.[0] || "ponto"; trocarHash(st.tela); }
@@ -137,11 +136,6 @@ async function atualizarGPS(forcar) {
 const area = (nome, p) => p.then((v) => { delete st.falhas[nome]; return v; }).catch((e) => { st.falhas[nome] = traduzErro(e); });
 async function carregar() {
   st.ctx = await api.contexto(st.empresaAtiva);
-  // Quem entra com e-mail e senha confirma o CPF de vez em quando (umas duas vezes por semana): até confirmar, o app não abre.
-  // Se a consulta falhar (rede), não trava a pessoa: pergunta na próxima vez.
-  try { const s = await api.cpfSituacao(); st.ctx.precisaCpf = !!s?.precisa; st.ctx.cpfBloqueadoAte = s?.bloqueado_ate || null; }
-  catch (_) { st.ctx.precisaCpf = false; }
-  if (st.ctx.precisaCpf && !st.ctx.precisaTrocarSenha && !st.ctx.desligado) return;
   await sincronizarRelogio();
   if (st.ctx.desligado) return;
   if (!st.esp.mes) st.esp.mes = hojeISO().slice(0, 7);

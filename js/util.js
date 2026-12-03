@@ -5,8 +5,6 @@
    Sem configuração: modo demonstração com dados de exemplo em memória.
    ===================================================================== */
 const CONFIG = window.PONTO_CONFIG || null;
-// Endereço *.netlify.app: o Netlify põe o selo "Powered by Netlify" no canto de baixo; o CSS sobe o conteúdo acima dele
-if (/\.netlify\.app$/i.test(location.hostname)) document.documentElement.classList.add("selo-netlify");
 const DEMO = !CONFIG;
 
 /* ---------- utilidades ---------- */
@@ -60,7 +58,7 @@ const PAPEIS = { funcionario: "Funcionário", gestor: "Gestor", rh: "RH", audito
 // Perfis iguais aos do cadastro atual (tb_yh_colaborador)
 const PERFIS = {
   VENDEDOR: { nome: "Vendedor", desc: "Marca ponto e vê os próprios registros e horas" },
-  ADMIN_LOJA: { nome: "Admin loja", desc: "Também valida marcações e vê as horas da equipe da loja" },
+  ADMIN_LOJA: { nome: "Gestor", desc: "Gestor da loja: também valida marcações, monta a escala e vê as horas da equipe" },
   ADMIN: { nome: "Admin", desc: "Também cadastra, inativa e lança no banco de horas" },
   SUPER_ADMIN: { nome: "Super admin", desc: "Tudo do Admin e concede perfis Admin" },
 };

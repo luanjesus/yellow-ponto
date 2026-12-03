@@ -225,15 +225,13 @@ function criarDemo() {
     demo: true,
     personas: [
       { chave: "funcionario", nome: "Ana Paula Souza", papel: "Vendedor · Yellow Cell", desc: "Bate o ponto, escolhe o motivo da pausa e vê o saldo de horas" },
-      { chave: "gestor", nome: "Carlos Mendes", papel: "Admin loja", desc: "Aprova viagens e saídas combinadas; vê as horas da equipe" },
+      { chave: "gestor", nome: "Carlos Mendes", papel: "Gestor", desc: "Aprova viagens e saídas combinadas; vê as horas da equipe" },
       { chave: "rh", nome: "Você", papel: "Super admin", desc: "Cadastra, inativa e lança no banco de horas" },
     ],
     async entrarDemo(chave) { await pronto; S.sessao = S.usuarios[chave]; },
     async entrar() { erro("No modo demonstração, escolha uma pessoa abaixo."); },
     async sair() { S.sessao = null; },
     async sessaoAtual() { await pronto; return S.sessao; },
-    async cpfSituacao() { return { precisa: false }; },
-    async confirmarCpf() { return { ok: true }; },
     // Demonstração do aviso de relógio: "atrasado" = aparelho 7 min atrás do servidor; "sem" = servidor não responde
     async agora() { if (S.relogio === "sem") erro("Sem resposta do servidor de hora."); return new Date(Date.now() + (S.relogio === "atrasado" ? 7 * 60000 : 0)); },
     simularRelogio(modo) { S.relogio = modo; },
@@ -335,7 +333,7 @@ function criarDemo() {
     async validar(id, aprovar, motivo) {
       const r = S.registros.find((x) => x.id === id); const f = S.funcionarios.find((x) => x.id === r.funcionario_id);
       if (f.user_id === S.sessao) erro("Ninguém valida a própria marcação.");
-      if (!["rh", "gestor"].includes(papelEm(r.empresa_id))) erro("Só Admin loja, Admin ou Super admin da loja podem validar.");
+      if (!["rh", "gestor"].includes(papelEm(r.empresa_id))) erro("Só Gestor, Admin ou Super admin da loja podem validar.");
       if (!aprovar && (motivo || "").trim().length < 5) erro("Escreva o motivo da rejeição (mínimo 5 letras).");
       if (S.validacoes.some((v) => v.registro_id === id)) erro("Esta marcação já foi validada.");
       S.validacoes.push({ registro_id: id, empresa_id: r.empresa_id, funcionario_id: f.id, decisao: aprovar ? "aprovado" : "rejeitado", motivo, decidido_por: S.sessao, decidido_em: new Date().toISOString() });
@@ -344,7 +342,7 @@ function criarDemo() {
     async escalas(de, ate) { return S.escalas.filter((e) => e.data >= de && e.data <= ate && podeVer(S.funcionarios.find((f) => f.id === e.funcionario_id))); },
     async salvarEscala(d) {
       const f = S.funcionarios.find((x) => x.id === d.funcionario_id);
-      if (!["rh", "gestor"].includes(papelEm(f.empresa_id))) erro("Só Admin loja, Admin ou Super admin montam a escala.");
+      if (!["rh", "gestor"].includes(papelEm(f.empresa_id))) erro("Só Gestor, Admin ou Super admin montam a escala.");
       if (d.data < hojeISO()) erro("Escala de dia que já passou não muda.");
       salvarEscalaDemo(f, d.data, d);
     },
@@ -353,7 +351,7 @@ function criarDemo() {
       let n = 0;
       for (const id of ids) {
         const f = S.funcionarios.find((x) => x.id === id);
-        if (!["rh", "gestor"].includes(papelEm(f.empresa_id))) erro("Só Admin loja, Admin ou Super admin montam a escala.");
+        if (!["rh", "gestor"].includes(papelEm(f.empresa_id))) erro("Só Gestor, Admin ou Super admin montam a escala.");
         for (let d = [de, hojeISO(), f.data_admissao].sort().pop(); d <= ate && (!f.data_desligamento || d <= f.data_desligamento); d = somaDias(d, 1)) {
           if (!sob && S.escalas.some((e) => e.funcionario_id === id && e.data === d)) continue;
           const fer = S.calendario.some((c) => c.ativo && c.data === d && c.tipo === "feriado" && c.minutos_abonados == null && (!c.empresa_id || c.empresa_id === f.empresa_id));

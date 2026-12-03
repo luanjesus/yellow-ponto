@@ -49,21 +49,6 @@ function telaLoginDemo() {
     <button class="btn btn-ghost btn-sm" id="demo-voltar">Voltar à demonstração</button>
   </div></div></div>`;
 }
-// Confirmação do CPF (quem entra com e-mail e senha, umas duas vezes por semana)
-function telaConfirmarCpf() {
-  const bloq = st.ctx.cpfBloqueadoAte && new Date(st.ctx.cpfBloqueadoAte) > new Date() ? new Date(st.ctx.cpfBloqueadoAte) : null;
-  return `<div class="shell"><div class="login"><div class="card">
-    ${marca()}
-    <div class="stack" style="gap:6px"><h1>Confirme que é você</h1>
-      <p class="muted">Digite o seu CPF. Pedimos isso de vez em quando para garantir que ninguém está usando o seu acesso.</p></div>
-    <form class="form" id="form-confirmar-cpf" novalidate>
-      <label class="field">Seu CPF<input type="text" id="cpf-conf" inputmode="numeric" autocomplete="off" placeholder="000.000.000-00" maxlength="14" required ${bloq ? "disabled" : ""}></label>
-      <div class="callout bad" id="cpf-conf-erro" role="alert" ${bloq ? "" : "hidden"}>${bloq ? `Muitas tentativas erradas. Tente de novo depois das <b>${bloq.toLocaleTimeString("pt-BR", { timeZone: TZ, hour: "2-digit", minute: "2-digit" })}</b> ou fale com o Admin da sua loja.` : ""}</div>
-      <button class="btn btn-primary" type="submit" ${bloq ? "disabled" : ""}>Confirmar</button>
-    </form>
-    <button class="btn btn-ghost btn-sm" id="sair">Sair</button>
-  </div></div></div>`;
-}
 // Vínculo encerrado em todos os CNPJs: o app não libera telas nem ações
 function telaDesligado() {
   const f = st.ctx.funcionario; const emp = st.ctx.empresas?.find((e) => e.id === f?.empresa_id);

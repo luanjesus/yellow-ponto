@@ -137,8 +137,7 @@ async function abrirCamera() {
   pararCamera(); m.cam = "abrindo"; m.camMsg = ""; atualizarPainelMarcar();
   try {
     if (!navigator.mediaDevices?.getUserMedia) throw Object.assign(new Error(), { name: "SemSuporte" });
-    m.lado ||= "user";   // abre na câmera da frente (selfie); o botão "Trocar câmera" alterna para a de trás
-    const s = await navigator.mediaDevices.getUserMedia({ video: { facingMode: { ideal: m.lado }, width: { ideal: 1280 } }, audio: false });
+    const s = await navigator.mediaDevices.getUserMedia({ video: { facingMode: { ideal: "environment" }, width: { ideal: 1280 } }, audio: false });
     if (st.marc !== m) { s.getTracks().forEach((t) => t.stop()); return; }
     camStream = s; m.cam = "ao_vivo";
   } catch (e) {
@@ -181,12 +180,11 @@ function telaMarcar() {
   let cam;
   if (m.foto) cam = `<div class="cam"><img src="${m.foto.url}" alt="Foto do local que vai com a marcação"></div>
     <button class="btn" id="cam-outra" ${m.enviando ? "disabled" : ""}>${icon("camera")} Tirar outra</button>`;
-  else if (m.cam === "ao_vivo") cam = `<div class="cam"><video id="cam-video" class="${m.lado === "environment" ? "" : "frontal"}" playsinline muted autoplay aria-label="Imagem da câmera"></video>
-      <button class="btn btn-sm cam-trocar" id="cam-trocar" type="button" aria-label="Trocar entre a câmera da frente e a de trás">${icon("camera")} ${m.lado === "environment" ? "Frontal" : "Traseira"}</button></div>
+  else if (m.cam === "ao_vivo") cam = `<div class="cam"><video id="cam-video" playsinline muted autoplay aria-label="Imagem da câmera"></video></div>
     <button class="btn btn-primary" id="cam-foto">${icon("camera")} Tirar foto</button>`;
   else if (m.cam === "erro") cam = `<div class="passo erro">${icon("alert")}<span><b>Câmera indisponível</b><br><span class="small">${esc(m.camMsg)} Para liberar, permita a câmera para este site nas configurações do navegador.</span></span></div>
     <div class="row"><button class="btn grow" id="cam-tentar">Tentar de novo</button>
-      <label class="btn grow file-btn">${icon("camera")} Câmera do celular<input type="file" id="foto-input" accept="image/*" capture="user"></label></div>`;
+      <label class="btn grow file-btn">${icon("camera")} Câmera do celular<input type="file" id="foto-input" accept="image/*" capture="environment"></label></div>`;
   else cam = `<div class="cam"><span class="small" style="color:#fff">Abrindo a câmera…</span></div>`;
   const off = semInternet();
   const pronto = !m.enviando && m.gps !== "buscando" && !off;

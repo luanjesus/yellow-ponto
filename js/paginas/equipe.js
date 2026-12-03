@@ -67,7 +67,7 @@ function formColaborador(f) {
       <label class="field">Admissão ${novo ? "" : `<span class="hint">não pode ser alterada</span>`}<input type="date" id="c-adm" value="${esc(f.data_admissao)}" ${novo ? "" : "disabled"}></label>
     </div>
     <div class="form-grid">
-      <label class="field">Perfil <span class="hint">${souEu ? "você não pode mudar o seu" : "igual ao cadastro da loja"}</span><select id="c-perfil" ${souEu ? "disabled" : ""}>${Object.entries(PERFIS).map(([k, p]) =>
+      <label class="field">Cargo <span class="hint">${souEu ? "você não pode mudar o seu" : "define o que a pessoa pode fazer"}</span><select id="c-perfil" ${souEu ? "disabled" : ""}>${Object.entries(PERFIS).map(([k, p]) =>
         `<option value="${k}" ${f.perfil === k ? "selected" : ""} ${perfilTravado(k) ? "disabled" : ""}>${p.nome}${perfilTravado(k) ? " (só Super admin)" : ""}</option>`).join("")}</select>
         <span class="hint" id="c-perfil-desc">${esc(PERFIS[f.perfil]?.desc || "")}</span></label>
       <label class="field">Jornada <span class="hint">base do banco de horas</span><select id="c-jornada" data-atual="${esc(jAtual)}">${st.jornadas.map((j) =>
