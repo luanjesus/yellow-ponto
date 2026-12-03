@@ -38,6 +38,13 @@ function criarSupabase(sb) {
     },
     async sair() { await sb.auth.signOut(); ctxCache = null; },
     async sessaoAtual() { const { data } = await sb.auth.getSession(); return data.session?.user?.id || null; },
+    // Confirmação do CPF de quem entra com e-mail (migração 18): { precisa, bloqueado_ate }. Sem a migração, não pede.
+    async cpfSituacao() {
+      try { return await rpcOu("app_ponto_cpf_situacao", {}, "confirmação de CPF (migração 18)"); }
+      catch (e) { if (e.integracaoAusente) return { precisa: false }; throw e; }
+    },
+    // { ok, restantes, bloqueado_ate }: 5 CPFs errados seguidos bloqueiam por 30 minutos
+    async confirmarCpf(cpf) { return ok(await sb.rpc("app_ponto_confirmar_cpf", { p_cpf: soDigitos(cpf) })); },
     async agora() { return new Date(ok(await sb.rpc("app_ponto_agora"))); },
     // empresaPreferida: o CNPJ escolhido quando a pessoa tem vínculo ativo com mais de uma empresa do grupo
     async contexto(empresaPreferida) {
@@ -70,7 +77,7 @@ function criarSupabase(sb) {
       }
       if (foto && !foto.verificada) {
         try { await funcao("app-ponto-verificar-foto", { foto_path: foto.path, sha256: foto.sha256 }); foto.verificada = true; }
-        catch (e) { if (!e.integracaoAusente) throw e; avisos.push("Foto sem verificação no servidor: a Edge Function app-ponto-verificar-foto ainda não foi publicada."); }
+        catch (e) { if (!e.integracaoAusente) throw e; console.warn("[ponto]", "Foto sem verificação no servidor: a Edge Function app-ponto-verificar-foto ainda não foi publicada."); }
       }
       // Informa o CNPJ quando a pessoa tem mais de um vínculo ativo (o banco exige)
       const args = { p_tipo: tipo, p_empresa_id: (ctxCache.vinculos || []).length > 1 ? f.empresa_id : null, p_dispositivo: navigator.userAgent.slice(0, 120),
@@ -80,7 +87,7 @@ function criarSupabase(sb) {
       let r = null;
       if (!foto || foto.verificada) {
         try { r = await rpcOu("app_ponto_registrar_ponto_v2", { p_chave: chave, ...args }, "marcação com chave de repetição (migração 15)"); }
-        catch (e) { if (!e.integracaoAusente) throw e; avisos.push("Marcação sem proteção contra repetição: a migração 15 ainda não foi aplicada."); }
+        catch (e) { if (!e.integracaoAusente) throw e; console.warn("[ponto]", "Marcação sem proteção contra repetição: a migração 15 ainda não foi aplicada."); }
       }
       if (!r) { if (foto && !foto.verificada) avisos.push("Gravada pela função antiga, sem proteção contra repetição: se a rede cair depois do envio, confira em Registros antes de tentar de novo.");
         r = ok(await sb.rpc("app_ponto_registrar_ponto", args)); }

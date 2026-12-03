@@ -5,6 +5,8 @@
    Sem configuração: modo demonstração com dados de exemplo em memória.
    ===================================================================== */
 const CONFIG = window.PONTO_CONFIG || null;
+// Endereço *.netlify.app: o Netlify põe o selo "Powered by Netlify" no canto de baixo; o CSS sobe o conteúdo acima dele
+if (/\.netlify\.app$/i.test(location.hostname)) document.documentElement.classList.add("selo-netlify");
 const DEMO = !CONFIG;
 
 /* ---------- utilidades ---------- */

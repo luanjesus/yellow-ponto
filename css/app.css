@@ -310,3 +310,25 @@ input:focus, select:focus, textarea:focus { outline: 2px solid var(--accent); ou
   .tab { min-width: 64px; flex: 1 0 64px; }
 }
 .li-meta .chip { white-space: normal; text-align: left; }
+
+/* ---------- Ajustes 03/12: sem zoom no celular ---------- */
+/* O iPhone amplia a página quando a pessoa toca num campo com letra menor que 16 px (o corpo usa 15 px). */
+input, select, textarea { font-size: 16px; }
+html, body { max-width: 100%; overflow-x: hidden; -webkit-text-size-adjust: 100%; text-size-adjust: 100%; }
+img, video, canvas { max-width: 100%; }
+
+/* ---------- Selo "Powered by Netlify" ---------- */
+/* No endereço *.netlify.app o Netlify põe um selo fixo no canto de baixo, por cima das abas e do botão do painel.
+   Com a classe selo-netlify (posta pelo util.js só nesse endereço), o conteúdo sobe acima dele. */
+.selo-netlify .tabs { padding-bottom: calc(58px + env(safe-area-inset-bottom, 0px)); }
+.selo-netlify main { padding-bottom: calc(148px + env(safe-area-inset-bottom, 0px)); }
+.selo-netlify .sheet { padding-bottom: calc(76px + env(safe-area-inset-bottom, 0px)); }
+.selo-netlify .login { padding-bottom: 76px; }
+.selo-netlify .toast { bottom: calc(150px + env(safe-area-inset-bottom, 0px)); }
+@media (min-width: 900px) { .selo-netlify .tabs { padding-bottom: 6px; } .selo-netlify main { padding-bottom: 80px; } }
+
+/* ---------- Câmera frontal ---------- */
+/* Câmera da frente: a prévia aparece espelhada, como um espelho (a foto salva não fica espelhada). */
+.cam video.frontal { transform: scaleX(-1); }
+.cam { position: relative; }
+.cam .cam-trocar { position: absolute; right: 10px; bottom: 10px; z-index: 2; background: rgba(0,0,0,.55); color: #fff; border: 0; }

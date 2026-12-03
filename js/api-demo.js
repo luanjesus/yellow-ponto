@@ -232,6 +232,8 @@ function criarDemo() {
     async entrar() { erro("No modo demonstração, escolha uma pessoa abaixo."); },
     async sair() { S.sessao = null; },
     async sessaoAtual() { await pronto; return S.sessao; },
+    async cpfSituacao() { return { precisa: false }; },
+    async confirmarCpf() { return { ok: true }; },
     // Demonstração do aviso de relógio: "atrasado" = aparelho 7 min atrás do servidor; "sem" = servidor não responde
     async agora() { if (S.relogio === "sem") erro("Sem resposta do servidor de hora."); return new Date(Date.now() + (S.relogio === "atrasado" ? 7 * 60000 : 0)); },
     simularRelogio(modo) { S.relogio = modo; },
