@@ -26,7 +26,7 @@ function abas() {
   if (st.ctx?.funcionario || ehGestor()) a.push(["espelho", "Espelho", "calendar"]);
   if (st.ctx?.funcionario || ehGestor()) a.push(["escala", "Escala", "calendar"], ["horas", "Horas", "scale"]);
   if (ehGestor()) a.push(["validacoes", "Validações", "check"]);
-  if (ehRH()) a.push(["colaboradores", "Equipe", "users"]);
+  if (ehGestor()) a.push(["colaboradores", "Equipe", "users"]);   // gestor: só horário e pausas; RH: cadastro completo
   if (ehGestor()) a.push(["lojas", "Lojas", "store"]);
   if (ehRH()) a.push(["arquivos", "Arquivos", "list"]);
   return a;
@@ -45,6 +45,7 @@ function render() {
   if (st.carregando) { app.innerHTML = `<div class="shell"><div class="carregando" role="status"><div><div class="spin" aria-hidden="true"></div>Carregando…</div></div></div>`; return; }
   if (!st.ctx) { app.innerHTML = telaLogin(); return; }
   if (st.ctx.precisaTrocarSenha) { app.innerHTML = telaTrocarSenha(false); return; }
+  if (st.ctx.confirmarCpf) { app.innerHTML = telaConfirmarCpf(); return; }
   if (st.ctx.desligado) { app.innerHTML = telaDesligado(); return; }
   const tabs = abas();
   if (!tabs.some((t) => t[0] === st.tela)) { st.tela = tabs[0]?.[0] || "ponto"; trocarHash(st.tela); }
@@ -118,7 +119,7 @@ function lerGPS(alta = true) {
   return new Promise((res, rej) => {
     if (!navigator.geolocation) return rej(new Error("Este aparelho não informa localização."));
     navigator.geolocation.getCurrentPosition((p) => res({ lat: p.coords.latitude, lon: p.coords.longitude, acc: p.coords.accuracy }),
-      (e) => rej(new Error(e.code === 1 ? "Permissão de localização negada." : e.code === 3 ? "O GPS demorou para responder." : "Não foi possível obter a localização.")),
+      (e) => rej(Object.assign(new Error(e.code === 1 ? "Permissão de localização negada." : e.code === 3 ? "O GPS demorou para responder." : "Não foi possível obter a localização."), { negado: e.code === 1 })),
       { enableHighAccuracy: alta, timeout: 15000, maximumAge: 0 });
   });
 }
@@ -127,7 +128,7 @@ async function atualizarGPS(forcar) {
   if (api.demo || !st.ctx?.funcionario) return;
   if (!forcar) { try { if ((await navigator.permissions.query({ name: "geolocation" })).state !== "granted") return; } catch (_) { return; } }
   st.geoEstado = "buscando"; render();
-  try { st.geo = await lerGPS(); st.geoEstado = "ok"; } catch (e) { st.geo = null; st.geoEstado = "erro"; st.geoMsg = e.message; }
+  try { st.geo = await lerGPS(); st.geoEstado = "ok"; st.geoNegado = false; } catch (e) { st.geo = null; st.geoEstado = "erro"; st.geoMsg = e.message; st.geoNegado = !!e.negado; }
   render();
 }
 
@@ -136,6 +137,7 @@ async function atualizarGPS(forcar) {
 const area = (nome, p) => p.then((v) => { delete st.falhas[nome]; return v; }).catch((e) => { st.falhas[nome] = traduzErro(e); });
 async function carregar() {
   st.ctx = await api.contexto(st.empresaAtiva);
+  try { const c = await api.cpfSituacao(); st.ctx.confirmarCpf = c?.precisa ? c : null; } catch (_) { st.ctx.confirmarCpf = null; }
   await sincronizarRelogio();
   if (st.ctx.desligado) return;
   if (!st.esp.mes) st.esp.mes = hojeISO().slice(0, 7);
@@ -144,6 +146,8 @@ async function carregar() {
   if (ehGestor()) tarefas.push(area("vals", api.validacoes().then((v) => (st.vals = v))));
   if (ehGestor()) tarefas.push(area("cols", api.colaboradores().then((c) => (st.cols = c))));
   tarefas.push(api.agendaJornadas().then((a) => (st.agendaJ = a)).catch(() => {}));
+  // Horário padrão da própria pessoa (migração 19): usado só no aviso antes de marcar
+  if (st.ctx.funcionario) tarefas.push(api.horarioPadrao(st.ctx.funcionario.id).then((h) => (st.horarioPadrao = h)).catch(() => (st.horarioPadrao = null)));
   tarefas.push(area("acordos", api.instrumentos().then((i) => (st.instrumentos = i)).catch((e) => { st.instrumentos = []; throw e; })));
   if (ehGestor()) tarefas.push(area("ajustesVal", carregarCorrecoesVal()));
   await Promise.all(tarefas);
@@ -199,3 +203,20 @@ async function carregarCorrecoesVal() {
   const regs = ids.length ? await api.registrosPorIds(ids) : [];
   st.ajustesVal = aj.map((a) => { const r = regs.find((x) => x.id === a.registro_id); return r ? { ...a, registro_nsr: r.nsr, registro_marcado_em: r.marcado_em } : a; });
 }
+
+/* ---------- Permissão recusada: tentar de novo ----------
+   Depois de um "Não permitir", vários navegadores (Safari/iPhone, app instalado) só perguntam de novo quando a
+   página é aberta outra vez. Então "Tentar de novo" recarrega o app e retoma a marcação que estava sendo feita.
+   Se o navegador marcou o site como bloqueado, recarregar não adianta: mostramos onde liberar. */
+async function estadoPermissao(nome) {
+  try { return (await navigator.permissions.query({ name: nome })).state; } catch (_) { return "desconhecido"; }
+}
+function recarregarRetomando(marc) {
+  try { sessionStorage.setItem("yp_retomar", JSON.stringify({ tipo: marc?.tipo || null, motivo: marc?.motivo || null, t: Date.now() })); } catch (_) {}
+  location.reload();
+}
+function retomadaPendente() {
+  try { const v = JSON.parse(sessionStorage.getItem("yp_retomar") || "null"); sessionStorage.removeItem("yp_retomar");
+    return v && Date.now() - v.t < 120000 ? v : null; } catch (_) { return null; }
+}
+const AJUDA_PERMISSAO = "No iPhone: Ajustes > Safari > Localização/Câmera > Perguntar (ou Permitir). No Android/Chrome: toque no cadeado ao lado do endereço > Permissões > Permitir. Depois toque em Recarregar.";

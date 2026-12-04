@@ -6,19 +6,11 @@ function proximoTipo() {
   return { undefined: "entrada", entrada: "inicio_intervalo", inicio_intervalo: "fim_intervalo", fim_intervalo: "saida", saida: "entrada" }[ult];
 }
 const ACAO_TIPO = { entrada: "Registrar entrada", inicio_intervalo: "Iniciar pausa", fim_intervalo: "Voltar da pausa", saida: "Registrar saída" };
+// Antes de tocar em marcar, não mostramos se a pessoa está dentro ou fora da loja nem a distância
 function chipGeo() {
   if (api.demo) return "";
-  const g = st.geo;
-  if (st.geoEstado === "buscando") return `<div class="geo">${icon("pin")}<span class="grow">Buscando sua localização…</span></div>`;
   if (st.geoEstado === "erro") return `<div class="geo">${icon("pin")}<span class="grow"><b>Sem localização.</b> <span class="muted small">${esc(st.geoMsg)} Você pode marcar assim mesmo; o gestor vai validar.</span></span><button class="btn btn-sm" id="geo-tentar">Tentar de novo</button></div>`;
-  if (g) {
-    const loja = (st.ctx.locais || []).find((l) => l.id === st.ctx.funcionario?.local_padrao_id);
-    const d = loja?.latitude != null ? distanciaM(g.lat, g.lon, +loja.latitude, +loja.longitude) : null;
-    const dentro = d != null && d <= (loja.raio_metros || 50);
-    return `<div class="geo">${icon("pin")}<span class="grow">${d == null ? "Localização obtida" : dentro ? `<b>Você está na loja</b>` : `<b>${Math.round(d)} m da sua loja</b>`}
-      <span class="muted small"> · GPS ±${Math.round(g.acc)} m · prévia; quem classifica é o servidor</span></span><button class="btn btn-sm btn-ghost" id="geo-tentar">Atualizar</button></div>`;
-  }
-  return `<div class="geo">${icon("pin")}<span class="grow small muted">A localização é pedida na hora de marcar, junto com a foto.</span></div>`;
+  return `<div class="geo">${icon("pin")}<span class="grow small muted">A localização é conferida na hora de marcar, junto com a foto.</span></div>`;
 }
 // Empresa (CNPJ) em que a marcação será registrada; troca quando a pessoa tem mais de um vínculo ativo
 function blocoVinculo(f) {
@@ -104,8 +96,27 @@ async function permissoesConcedidas() {
     return g.state === "granted" && c.state === "granted";
   } catch (_) { return false; }
 }
-async function iniciarMarcacao(tipo, motivo) {
+// Prévia das regras para a marcação que a pessoa vai fazer agora (o servidor confere de novo depois)
+function avisosAntesDeMarcar(tipo, motivo) {
+  const f = st.ctx.funcionario; if (!f) return [];
+  const hoje = hojeISO();
+  const regs = st.regs.filter((r) => diaChave(r.marcado_em) === hoje && r.empresa_id === f.empresa_id);
+  const agora = new Date(Date.now() + (st.offset || 0)).toISOString();
+  const esc_ = escalaDe(f.id, hoje);
+  return conferirDia([...regs, { id: "_nova", tipo, marcado_em: agora, motivo_pausa: tipo === "inicio_intervalo" ? motivo || "almoco" : null }],
+    horarioRefDia(esc_, st.horarioPadrao), !!esc_?.folga, null).filter((a) => a.registro_id === "_nova");
+}
+function telaAvisoRegras(tipo, motivo, avisos) {
+  return `<div class="sheet-head"><div><div class="eyebrow">${esc(nomeMarcacao(tipo, motivo))}</div><h2>Fora da regra da loja</h2></div>
+    <button class="btn btn-ghost btn-sm" data-fechar aria-label="Fechar">${icon("x")}</button></div>
+  <div class="callout warn stack" style="gap:6px">${avisos.map((a) => `<span><b>${esc(NOMES_REGRA[a.regra] || a.regra)}.</b> ${esc(a.mensagem)}</span>`).join("")}</div>
+  <p class="small">Você pode marcar assim mesmo: a marcação vale com a hora do servidor e aparece para o seu gestor conferir.</p>
+  <div class="row"><button class="btn grow" data-fechar>Agora não</button>
+    <button class="btn btn-primary grow" data-punch="${tipo}" ${motivo ? `data-motivo="${esc(motivo)}"` : ""} data-confirmado="1">Marcar mesmo assim</button></div>`;
+}
+async function iniciarMarcacao(tipo, motivo, confirmado) {
   if (semInternet()) { st.ultimoErroPonto = CONTINGENCIA; render(); return; }
+  if (!confirmado) { const av = avisosAntesDeMarcar(tipo, motivo); if (av.length) { abrirPainel(telaAvisoRegras(tipo, motivo, av)); return; } }
   // chave: identifica esta marcação em todas as tentativas; repetir com a mesma chave não cria outra marcação
   const chave = crypto.randomUUID ? crypto.randomUUID() : "10000000-1000-4000-8000-100000000000".replace(/[018]/g, (c) => (c ^ (crypto.getRandomValues(new Uint8Array(1))[0] & (15 >> (c / 4)))).toString(16));
   st.marc = { tipo, motivo: motivo || null, etapa: "explica", cam: "idle", camMsg: "", gps: "idle", gpsMsg: "", geo: null, foto: null, enviando: false, erro: "", chave, tentativas: 0 };
@@ -129,26 +140,53 @@ async function lerLocalMarcacao() {
     if (api.demo) { await new Promise((r) => setTimeout(r, 250)); const g = api.simularGeo(st.cenario); if (!g) throw new Error("GPS desligado (cenário da demonstração)."); m.geo = { ...g, t: Date.now() }; }
     else { const g = await lerGPS(); m.geo = { ...g, t: Date.now() }; st.geo = g; st.geoEstado = "ok"; }
     m.gps = "ok";
-  } catch (e) { m.geo = null; m.gps = "erro"; m.gpsMsg = e.message; }
+  } catch (e) { m.geo = null; m.gps = "erro"; m.gpsMsg = e.message; m.gpsNegado = !!e.negado; m.gpsBloqueado = m.gpsNegado && (await estadoPermissao("geolocation")) === "denied"; }
   if (st.marc === m) atualizarPainelMarcar();
+}
+// "Tentar de novo" da localização ou da câmera depois de uma recusa
+async function tentarDeNovo(qual) {
+  const m = st.marc; if (!m) return;
+  const negado = qual === "gps" ? m.gpsNegado : m.camNegada;
+  if (!negado) { if (qual === "gps") lerLocalMarcacao(); else abrirCamera(); return; }
+  recarregarRetomando(m);
 }
 async function abrirCamera() {
   const m = st.marc; if (!m) return;
   pararCamera(); m.cam = "abrindo"; m.camMsg = ""; atualizarPainelMarcar();
   try {
     if (!navigator.mediaDevices?.getUserMedia) throw Object.assign(new Error(), { name: "SemSuporte" });
-    const s = await navigator.mediaDevices.getUserMedia({ video: { facingMode: { ideal: "environment" }, width: { ideal: 1280 } }, audio: false });
+    const s = await abrirCameraFrontal();
     if (st.marc !== m) { s.getTracks().forEach((t) => t.stop()); return; }
     camStream = s; m.cam = "ao_vivo";
+    abrirZoomMinimo(s);
   } catch (e) {
-    m.cam = "erro";
+    m.cam = "erro"; m.camNegada = e.name === "NotAllowedError" || e.name === "SecurityError";
+    m.camBloqueada = m.camNegada && (await estadoPermissao("camera")) === "denied";
     m.camMsg = e.name === "NotAllowedError" || e.name === "SecurityError" ? "A permissão da câmera foi recusada."
-      : e.name === "NotFoundError" || e.name === "OverconstrainedError" ? "Não encontramos uma câmera neste aparelho."
+      : e.name === "SemFrontal" ? "Este aparelho não tem câmera frontal disponível para o navegador."
+      : e.name === "NotFoundError" || e.name === "OverconstrainedError" ? "Não encontramos a câmera frontal neste aparelho."
       : e.name === "NotReadableError" ? "A câmera está sendo usada por outro aplicativo. Feche-o e tente de novo."
       : e.name === "SemSuporte" ? "Este navegador não abre a câmera direto no app."
       : "Não foi possível abrir a câmera.";
   }
   if (st.marc === m) atualizarPainelMarcar();
+}
+// Só a câmera frontal (selfie). Pede imagem 4:3 em alta resolução, que no celular mostra mais do ambiente que o 16:9.
+// "exact" garante a frontal no celular; computador sem essa informação cai na webcam (que já é frontal).
+async function abrirCameraFrontal() {
+  const base = { width: { ideal: 1920 }, height: { ideal: 1440 }, aspectRatio: { ideal: 4 / 3 } };
+  try { return await navigator.mediaDevices.getUserMedia({ video: { ...base, facingMode: { exact: "user" } }, audio: false }); }
+  catch (e) {
+    if (e.name !== "OverconstrainedError" && e.name !== "NotFoundError") throw e;
+    const s = await navigator.mediaDevices.getUserMedia({ video: { ...base, facingMode: "user" }, audio: false });
+    const lado = s.getVideoTracks()[0]?.getSettings?.().facingMode;
+    if (lado === "environment") { s.getTracks().forEach((t) => t.stop()); throw Object.assign(new Error(), { name: "SemFrontal" }); }
+    return s;
+  }
+}
+// Imagem mais ampla: usa o menor zoom que a câmera aceita (alguns celulares abrem a frontal já com zoom)
+async function abrirZoomMinimo(s) {
+  try { const t = s.getVideoTracks()[0]; const c = t.getCapabilities?.(); if (c?.zoom) await t.applyConstraints({ advanced: [{ zoom: c.zoom.min }] }); } catch (_) {}
 }
 async function capturarFoto() {
   const v = $("#cam-video"); const m = st.marc;
@@ -167,24 +205,30 @@ function telaMarcar() {
   const head = `<div class="sheet-head"><div><div class="eyebrow">${esc(nome)}</div><h2 id="marc-titulo">${m.etapa === "explica" ? "Antes de marcar" : "Foto e localização"}</h2></div>
     <button class="btn btn-ghost btn-sm" data-fechar aria-label="Fechar" ${m.enviando ? "disabled" : ""}>${icon("x")}</button></div>`;
   if (m.etapa === "explica") return head + `
-    <div class="passo">${icon("camera")}<span><b>Câmera</b><br><span class="small">Tiramos uma foto do local na hora da marcação. Ela fica em área privada; só o seu gestor e o RH podem ver.</span></span></div>
+    <div class="passo">${icon("camera")}<span><b>Câmera</b><br><span class="small">Tiramos uma foto com a câmera frontal, mostrando você e o local, na hora da marcação. Ela fica em área privada; só o seu gestor e o RH podem ver.</span></span></div>
     <div class="passo">${icon("pin")}<span><b>Localização</b><br><span class="small">Confere se você está na loja. Fora da loja ou sem GPS, a marcação vale do mesmo jeito e vai para a validação do gestor.</span></span></div>
     <p class="small muted">O aparelho vai pedir sua permissão. Se você recusar, mostramos como seguir.</p>
     <button class="btn btn-primary" id="marc-continuar">Continuar</button>`;
+  // Depois de tocar em marcar: dentro da loja, só "localização confirmada" (sem metros, para não revelar o raio);
+  // fora, mostra a distância. É uma prévia; quem classifica é o servidor.
   const loja = (st.ctx.locais || []).find((l) => l.id === st.ctx.funcionario?.local_padrao_id);
   const dist = m.geo && loja?.latitude != null ? distanciaM(m.geo.lat, m.geo.lon, +loja.latitude, +loja.longitude) : null;
-  const gps = m.gps === "ok" ? `<div class="passo ok">${icon("ok")}<span><b>Localização obtida</b><br><span class="small">GPS ±${Math.round(m.geo.acc)} m${dist != null ? ` · ${dist <= (loja.raio_metros || 50) ? "na loja" : Math.round(dist) + " m da sua loja"}` : ""}</span></span></div>`
-    : m.gps === "erro" ? `<div class="passo erro">${icon("alert")}<span><b>Sem localização</b><br><span class="small">${esc(m.gpsMsg)} Para liberar, permita a localização para este site nas configurações do navegador. Você também pode marcar sem localização: a marcação vai para a validação do gestor.</span>
-        <br><button class="btn btn-sm" id="gps-tentar" style="margin-top:6px">Tentar de novo</button></span></div>`
+  const fora = dist != null && dist > (loja.raio_metros || 20);
+  const gps = m.gps === "ok" ? (fora
+      ? `<div class="passo erro">${icon("pin")}<span><b>Você está a ${dist >= 1000 ? (dist / 1000).toFixed(1).replace(".", ",") + " km" : Math.round(dist) + " m"} da sua loja</b><br><span class="small">Pode marcar assim mesmo: a marcação vale e vai para o gestor validar. Em viagem a trabalho, ligue a opção na tela anterior.</span></span></div>`
+      : `<div class="passo ok">${icon("ok")}<span><b>Localização confirmada</b></span></div>`)
+    : m.gps === "erro" ? `<div class="passo erro">${icon("alert")}<span><b>Sem localização</b><br><span class="small">${esc(m.gpsMsg)} ${m.gpsBloqueado ? esc(AJUDA_PERMISSAO) : m.gpsNegado ? "Toque em Tentar de novo: o app abre de novo e pede a permissão." : ""} Você também pode marcar sem localização: a marcação vai para a validação do gestor.</span>
+        <br><button class="btn btn-sm" id="gps-tentar" style="margin-top:6px">${m.gpsBloqueado ? "Recarregar" : "Tentar de novo"}</button></span></div>`
     : `<div class="passo">${icon("pin")}<span><b>Buscando sua localização…</b></span></div>`;
   let cam;
   if (m.foto) cam = `<div class="cam"><img src="${m.foto.url}" alt="Foto do local que vai com a marcação"></div>
     <button class="btn" id="cam-outra" ${m.enviando ? "disabled" : ""}>${icon("camera")} Tirar outra</button>`;
-  else if (m.cam === "ao_vivo") cam = `<div class="cam"><video id="cam-video" playsinline muted autoplay aria-label="Imagem da câmera"></video></div>
+  else if (m.cam === "ao_vivo") cam = `<div class="cam"><video id="cam-video" class="espelhado" playsinline muted autoplay aria-label="Imagem da câmera frontal"></video></div>
+    <p class="small muted">Segure o celular com o braço esticado: a foto deve mostrar você e a loja ao redor.</p>
     <button class="btn btn-primary" id="cam-foto">${icon("camera")} Tirar foto</button>`;
-  else if (m.cam === "erro") cam = `<div class="passo erro">${icon("alert")}<span><b>Câmera indisponível</b><br><span class="small">${esc(m.camMsg)} Para liberar, permita a câmera para este site nas configurações do navegador.</span></span></div>
-    <div class="row"><button class="btn grow" id="cam-tentar">Tentar de novo</button>
-      <label class="btn grow file-btn">${icon("camera")} Câmera do celular<input type="file" id="foto-input" accept="image/*" capture="environment"></label></div>`;
+  else if (m.cam === "erro") cam = `<div class="passo erro">${icon("alert")}<span><b>Câmera indisponível</b><br><span class="small">${esc(m.camMsg)} ${m.camBloqueada ? esc(AJUDA_PERMISSAO) : m.camNegada ? "Toque em Tentar de novo: o app abre de novo e pede a permissão." : ""}</span></span></div>
+    <div class="row"><button class="btn grow" id="cam-tentar">${m.camBloqueada ? "Recarregar" : "Tentar de novo"}</button>
+      <label class="btn grow file-btn">${icon("camera")} Câmera do celular<input type="file" id="foto-input" accept="image/*" capture="user"></label></div>`;
   else cam = `<div class="cam"><span class="small" style="color:#fff">Abrindo a câmera…</span></div>`;
   const off = semInternet();
   const pronto = !m.enviando && m.gps !== "buscando" && !off;

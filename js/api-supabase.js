@@ -91,13 +91,31 @@ function criarSupabase(sb) {
       const { data } = await sb.storage.from("app_ponto_fotos").createSignedUrl(r.foto_path, 300);
       return data?.signedUrl || null;
     },
-    async motivos() { return ok(await sb.from("app_ponto_motivos_pausa").select("*").eq("ativo", true).order("ordem")); },
+    // Pausas liberadas para a pessoa logada (migração 19); sem ela, todas as ativas
+    async motivos() {
+      const res = await sb.rpc("app_ponto_motivos_visiveis", { p_funcionario_id: null });
+      if (!res.error) return res.data.filter((m) => m.visivel);
+      if (!ausente(res.error)) throw new Error(traduzErro(res.error));
+      return ok(await sb.from("app_ponto_motivos_pausa").select("*").eq("ativo", true).order("ordem"));
+    },
+    async motivosDe(id) { return rpcOu("app_ponto_motivos_visiveis", { p_funcionario_id: id }, "pausas por colaborador (migração 19)"); },
+    async definirPausas(id, codigos) { await rpcOu("app_ponto_definir_pausas_visiveis", { p_funcionario_id: id, p_visiveis: codigos }, "pausas por colaborador (migração 19)"); },
+    async horarioPadrao(id) { const r = await lerOu(sb.from("app_ponto_horarios_padrao").select("inicio,fim").eq("funcionario_id", id), "horário padrão (migração 19)"); return r[0] || null; },
+    async definirHorario(id, ini, fim) { await rpcOu("app_ponto_definir_horario_padrao", { p_funcionario_id: id, p_inicio: ini || null, p_fim: fim || null }, "horário padrão (migração 19)"); },
+    async regrasMarcacao() { const r = await lerOu(sb.from("app_ponto_regras_marcacao").select("*"), "regras de marcação (migração 19)"); return r; },
+    async conferir(id, de, ate) { return rpcOu("app_ponto_conferir_marcacoes", { p_funcionario_id: id, p_de: de, p_ate: ate }, "conferência das regras de marcação (migração 19)"); },
+    // Confirmação periódica do CPF para quem entra com e-mail (já aplicada no banco como app_ponto_18_confirmar_cpf)
+    async cpfSituacao() { const res = await sb.rpc("app_ponto_cpf_situacao"); if (ausente(res.error)) return { precisa: false }; return ok(res); },
+    async confirmarCpf(cpf) { return rpcOu("app_ponto_confirmar_cpf", { p_cpf: cpf }, "confirmação de CPF"); },
     async jornadas() {
       return ok(await sb.from("app_ponto_jornadas").select("*").eq("ativo", true).order("nome")).map((j) =>
         comCarga({ ...j, dias: [j.minutos_dom, j.minutos_seg, j.minutos_ter, j.minutos_qua, j.minutos_qui, j.minutos_sex, j.minutos_sab] }));
     },
-    async saldos() { return ok(await sb.rpc("app_ponto_saldos_banco_horas", { p_funcionario_id: null })); },
-    async apuracao(id, de, ate) { return ok(await sb.rpc("app_ponto_apuracao_v2", { p_funcionario_id: id, p_de: de, p_ate: ate })); },
+    // v2/v3 (migração 19) descontam o café acima do limite; sem ela, as anteriores
+    async saldos() { const r = await sb.rpc("app_ponto_saldos_banco_horas_v2", { p_funcionario_id: null }); if (!ausente(r.error)) return ok(r);
+      return ok(await sb.rpc("app_ponto_saldos_banco_horas", { p_funcionario_id: null })); },
+    async apuracao(id, de, ate) { const a = { p_funcionario_id: id, p_de: de, p_ate: ate }; const r = await sb.rpc("app_ponto_apuracao_v3", a); if (!ausente(r.error)) return ok(r);
+      return ok(await sb.rpc("app_ponto_apuracao_v2", a)); },
     async calendario() {
       const d = new Date(); d.setDate(d.getDate() - 60);
       return ok(await sb.from("app_ponto_calendario").select("*").eq("ativo", true).gte("data", d.toLocaleDateString("sv-SE", { timeZone: TZ })).order("data"));
@@ -197,7 +215,7 @@ function criarSupabase(sb) {
       const escalas = await todas(() => sb.from("app_ponto_escalas").select("*").eq("empresa_id", empresaId).gte("data", de).lte("data", ate).order("data"));
       const lanc = await todas(() => sb.from("app_ponto_banco_horas").select("funcionario_id,data,minutos,tipo").eq("empresa_id", empresaId).gte("data", de).lte("data", ate).order("data"));
       const apuracoes = {};
-      for (const f of funcs) apuracoes[f.id] = ok(await sb.rpc("app_ponto_apuracao_v2", { p_funcionario_id: f.id, p_de: de, p_ate: ate }));
+      for (const f of funcs) apuracoes[f.id] = await this.apuracao(f.id, de, ate);
       return { empresa, registros, vinculos: funcs, ajustes, escalas, lancamentos: lanc, apuracoes, faltando };
     },
     // ---- Acordos e convenções coletivas (migração 16) ----
@@ -209,6 +227,11 @@ function criarSupabase(sb) {
     async cancelarInstrumento(id, motivo) { return rpcOu("app_ponto_cancelar_instrumento", { p_id: id, p_motivo: motivo }, "cancelar acordo/convenção (migração 16 não aplicada)"); },
     async conferirEscala(funcId, de, ate) { return rpcOu("app_ponto_conferir_escala", { p_funcionario_id: funcId, p_de: de, p_ate: ate }, "conferência da escala no servidor (migração 16 não aplicada)"); },
     async registrosPorIds(ids) { return ok(await sb.from("app_ponto_registros_ponto").select("id,nsr,tipo,marcado_em,funcionario_id").in("id", ids)); },
+    // Migração 20: posição da loja pelas marcações e raio
+    async sugestaoCalibracao(localId) { const r = await rpcOu("app_ponto_sugerir_calibracao", { p_local_id: localId }, "posição da loja pelas marcações (migração 20)"); return Array.isArray(r) ? r[0] : r; },
+    async aplicarSugestao(localId) { return rpcOu("app_ponto_aplicar_calibracao_sugerida", { p_local_id: localId }, "posição da loja pelas marcações (migração 20)"); },
+    async salvarRaio(localId, raio) { const r = ok(await sb.from("app_ponto_locais").update({ raio_metros: raio }).eq("id", localId).select("id"));
+      if (!r?.length) throw new Error("Sem permissão para mudar o raio desta loja (só Admin da loja)."); },
     async calibrar(localId, geo) { ok(await sb.rpc("app_ponto_calibrar_local", { p_local_id: localId, p_latitude: geo.lat, p_longitude: geo.lon, p_precisao_m: geo.acc })); },
   };
 }

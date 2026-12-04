@@ -125,3 +125,51 @@ function conferirEscalaLocal(f, de, ate, escalas, lista, calendario) {
   }
   return out;
 }
+
+/* ---------- Regras de marcação (migração 19) ----------
+   Mesma conferência que o banco faz em app_ponto_conferir_marcacoes. Aqui serve para:
+   avisar ANTES de marcar (prévia; quem decide é o servidor) e para o modo demonstração.
+   Nenhuma regra bloqueia a marcação (Decreto 10.854/2021, art. 31, §2º, I, b). */
+const REGRAS_MARCACAO_PADRAO = { tolerancia_entrada_min: 10, almoco_apos_entrada_min: 90, almoco_minimo_min: 55,
+  cafe_maximo_dia_min: 15, cafe_apos_almoco_min: 60, intervalo_entre_marcacoes_min: 1 };
+const NOMES_REGRA = { entrada_fora_janela: "Entrada fora do horário", entrada_em_folga: "Entrada em dia de folga", almoco_cedo: "Almoço cedo demais",
+  almoco_curto: "Almoço curto", cafe_antes_almoco: "Café antes do almoço", cafe_cedo: "Café logo depois do almoço",
+  cafe_excedido: "Café acima do limite", pausa_nao_liberada: "Pausa não liberada", marcacao_seguida: "Marcações seguidas" };
+const minDoDiaSP = (t) => { const [h, m, s] = fmtHoraSeg(t).split(":").map(Number); return h * 60 + m + (s || 0) / 60; };
+// regs: marcações do dia (qualquer ordem); ref: "HH:MM" da escala ou do horário padrão; folga: escala do dia é folga
+function conferirDia(regs, ref, folga, ocultas, rg) {
+  rg = { ...REGRAS_MARCACAO_PADRAO, ...(rg || {}) }; ocultas = ocultas || new Set();
+  const out = []; const add = (r, regra, mensagem, minutos) => out.push({ registro_id: r.id, data: diaChave(r.marcado_em), marcado_em: r.marcado_em, tipo: r.tipo, motivo_pausa: r.motivo_pausa || null, regra, mensagem, minutos: minutos ?? null });
+  const ord = regs.slice().sort((a, b) => new Date(a.marcado_em) - new Date(b.marcado_em));
+  let ant = null, ent = null, pini = null, pmot = null, almFim = null, cafe = 0;
+  const min = (a, b) => (new Date(b) - new Date(a)) / 60000;
+  for (const r of ord) {
+    if (ant && min(ant, r.marcado_em) < rg.intervalo_entre_marcacoes_min) add(r, "marcacao_seguida", `Marcação feita menos de ${rg.intervalo_entre_marcacoes_min} min depois da anterior.`, Math.floor(min(ant, r.marcado_em)));
+    if (r.tipo === "entrada" && !ent) {
+      ent = r.marcado_em;
+      if (folga) add(r, "entrada_em_folga", "Entrada em dia de folga na escala.");
+      else if (ref) { const dif = Math.round(minDoDiaSP(r.marcado_em) - minDeHora(ref));
+        if (Math.abs(dif) > rg.tolerancia_entrada_min) add(r, "entrada_fora_janela", `Entrada ${Math.abs(dif)} min ${dif < 0 ? "antes" : "depois"} do horário (${hhmm(ref)}). Tolerância: ${rg.tolerancia_entrada_min} min.`, dif); }
+    } else if (r.tipo === "inicio_intervalo") {
+      pini = r.marcado_em; pmot = r.motivo_pausa || "almoco";
+      if (ocultas.has(pmot)) add(r, "pausa_nao_liberada", "Pausa que o gestor não liberou para este colaborador.");
+      if (pmot === "almoco" && ent && min(ent, r.marcado_em) < rg.almoco_apos_entrada_min) { const m = Math.floor(min(ent, r.marcado_em)); add(r, "almoco_cedo", `Almoço iniciado ${m} min depois da entrada (mínimo ${rg.almoco_apos_entrada_min} min).`, m); }
+      else if (pmot === "cafe") {
+        if (!almFim) add(r, "cafe_antes_almoco", "Café só à tarde, depois da volta do almoço.");
+        else if (min(almFim, r.marcado_em) < rg.cafe_apos_almoco_min) { const m = Math.floor(min(almFim, r.marcado_em)); add(r, "cafe_cedo", `Café ${m} min depois da volta do almoço (mínimo ${rg.cafe_apos_almoco_min} min).`, m); }
+      }
+    } else if (r.tipo === "fim_intervalo" && pini) {
+      const dur = min(pini, r.marcado_em);
+      if (pmot === "almoco") { almFim = r.marcado_em; if (dur < rg.almoco_minimo_min) add(r, "almoco_curto", `Almoço de ${Math.floor(dur)} min (mínimo ${rg.almoco_minimo_min} min).`, Math.floor(dur)); }
+      else if (pmot === "cafe") {
+        if (cafe + dur > rg.cafe_maximo_dia_min) { const m = Math.ceil(cafe + dur - Math.max(cafe, rg.cafe_maximo_dia_min)); add(r, "cafe_excedido", `${m} min de café acima do limite de ${rg.cafe_maximo_dia_min} min no dia: conta como tempo fora do quiosque.`, m); }
+        cafe += dur;
+      }
+      pini = null; pmot = null;
+    }
+    ant = r.marcado_em;
+  }
+  return out;
+}
+// Horário de referência da entrada no dia: escala do dia; sem escala, o horário padrão do colaborador
+function horarioRefDia(esc, padrao) { return esc?.folga ? null : esc?.inicio || padrao?.inicio || null; }

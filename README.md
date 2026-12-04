@@ -182,3 +182,34 @@ Sem a migração ou a função, o app mostra "Integração pendente" e não simu
 - Banco: `PGHOST=... PGPORT=... PGUSER=postgres bash testes/rodar_local.sh` (42 blocos OK + 500 marcações simultâneas pela v2, cadeia íntegra).
 - Gerador: `node testes/app/teste_afd_aej.js`.
 - App: `node testes/app/teste_app.js [pasta]` (38 verificações, incluindo rotas, carregamento sob demanda e logo, celular e desktop, demonstração e modo real com cliente falso `testes/app/mock_supabase.js`).
+
+## Atualização 04/12/2026 · câmera frontal, entrada por e-mail, permissões e regras de marcação
+
+### App
+- **Câmera:** só a frontal (`facingMode: exact "user"`), imagem 4:3 em alta resolução e menor zoom disponível, para mostrar a pessoa e o ambiente. Prévia espelhada; a foto sai sem espelhar.
+- **Entrar:** o campo agora é **E-mail** (quem ainda entra com CPF pode digitar o CPF). Depois do login, quem entra com e-mail confirma o CPF a cada 84 h (`app_ponto_cpf_situacao` / `app_ponto_confirmar_cpf`, já aplicadas como `app_ponto_18_confirmar_cpf`).
+- **Abas no topo** (fixas ao rolar), também no celular: o selo da hospedagem no canto de baixo não cobre mais os ícones.
+- **Permissão recusada:** "Tentar de novo" recarrega o app e retoma a marcação (o Safari/iPhone só pergunta de novo numa nova abertura). Se o navegador marcou o site como bloqueado, o app mostra onde liberar.
+- **Regras de marcação:** antes de marcar, o app avisa se a marcação sai da regra e deixa marcar assim mesmo. Gestor tem a aba **Validações > Fora da regra** (últimos 7 dias) e, em **Equipe**, ajusta o horário de entrada/saída e as pausas que aparecem para cada pessoa (o gestor vê só isso; o cadastro completo segue com o RH).
+
+### Migração 19 `ponto_regras_marcacao` (PROPOSTA, ainda não aplicada)
+Nenhuma regra bloqueia a marcação: o Decreto 10.854/2021, art. 31, §2º, I, b, proíbe "restrições de horário às marcações de ponto". O banco confere depois:
+| Regra | Padrão |
+|---|---|
+| Entrada a mais de X min do horário (escala do dia; sem escala, horário padrão do colaborador) | 10 min |
+| Almoço iniciado antes de X min da entrada | 90 min |
+| Volta do almoço antes de X min | 55 min |
+| Café só depois do almoço e X min depois da volta | 60 min |
+| Café no dia acima de X min: o excedente **não conta como trabalhado** | 15 min |
+| Pausa não liberada pelo gestor; duas marcações com menos de X min | 1 min |
+
+Cria: `app_ponto_regras_marcacao` (linha geral; uma por empresa sobrepõe), `app_ponto_pausas_colaborador`, `app_ponto_horarios_padrao`, `app_ponto_definir_pausas_visiveis`, `app_ponto_motivos_visiveis`, `app_ponto_definir_horario_padrao`, `app_ponto_conferir_marcacoes`, `app_ponto_apuracao_v3` e `app_ponto_saldos_banco_horas_v2`. Não altera nenhuma função existente e não depende das migrações 14 a 17. Sem ela, o app mostra "Integração pendente" nessas telas e usa as funções antigas.
+
+### Testes
+- Banco: `testes/12_testes_regras_marcacao.sql` (R1 a R5), rodado depois do 11 em `rodar_local.sh`. A migração 19 também foi aplicada num banco sem as 14 a 17, como o de produção.
+- App: `node testes/app/teste_regras.js` (prévia igual à do banco) e `node testes/app/teste_app.js` (51 verificações).
+
+### Atualização 04/12 (noite): raio de 20 m, posição da loja pelas marcações e distância só ao marcar
+- **Migração 20 `ponto_raio_calibracao_automatica` (PROPOSTA, ainda não aplicada):** raio padrão 20 m (lojas com 50 m vão para 20 m); `app_ponto_sugerir_calibracao(local)` calcula a posição do quiosque pela mediana das marcações dos últimos 60 dias (GPS até 30 m, sem viagem, de quem tem a loja como padrão, descartando pontos a mais de 60 m); `app_ponto_aplicar_calibracao_sugerida(local)` aplica recalculando no servidor (mínimo 5 marcações, dispersão até 30 m). Testes: `testes/13_testes_calibracao_raio.sql`.
+- **Lojas:** cada loja mostra a sugestão ("Pelas marcações: N marcações de K pessoas…") com o botão **Usar esta posição**. O RH muda o raio de cada loja.
+- **Ponto:** antes de tocar em marcar, o app não mostra distância nem se a pessoa está na loja. Depois, na loja aparece só "Localização confirmada"; fora, aparece a distância. O comprovante também não mostra metros quando a marcação foi na loja.

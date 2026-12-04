@@ -12,6 +12,9 @@
   } catch (e) { st.ctx = null; st.erroLogin = traduzErro(e); }
   st.carregando = false;
   if (st.ctx) await abrirTela(telaDoEndereco() || st.tela); else render();
+  // Voltou de um "Tentar de novo" depois de recusar a permissão: retoma a marcação
+  const ret = retomadaPendente();
+  if (ret?.tipo && st.ctx && !st.ctx.confirmarCpf && !st.ctx.desligado) { await abrirTela("ponto"); if (typeof iniciarMarcacao === "function") iniciarMarcacao(ret.tipo, ret.motivo, true); }
 })();
 // Conexão: o app avisa quando cai e recarrega quando volta
 window.addEventListener("offline", () => { render(); if (st.marc && typeof atualizarPainelMarcar === "function") atualizarPainelMarcar(); });

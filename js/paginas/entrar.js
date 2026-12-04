@@ -18,8 +18,8 @@ function telaLogin() {
 }
 
 function formLoginHTML() {
-  return `<label class="field">CPF ou e-mail <span class="hint">CPF só com os números, ou o e-mail se você entra com e-mail</span>
-      <input type="text" id="login-email" autocomplete="username" autocapitalize="none" spellcheck="false" placeholder="000.000.000-00" required value="${esc(st.loginDigitado || "")}"></label>
+  return `<label class="field">E-mail <span class="hint">quem ainda entra com o CPF pode digitar o CPF aqui</span>
+      <input type="email" id="login-email" inputmode="email" autocomplete="username" autocapitalize="none" spellcheck="false" placeholder="seu@email.com" required value="${esc(st.loginDigitado || "")}"></label>
     <label class="field">Senha<input type="password" id="login-senha" autocomplete="current-password" required></label>
     ${st.erroLogin ? `<div class="callout bad" role="alert">${esc(st.erroLogin)}</div>` : ""}
     ${semInternet() ? `<div class="net" role="alert">Sem internet. Conecte-se para entrar.</div>` : ""}
@@ -61,3 +61,20 @@ function telaDesligado() {
   </div></div></div>`;
 }
 
+
+// Quem entra com e-mail confirma o CPF de tempos em tempos (app_ponto_cpf_situacao / app_ponto_confirmar_cpf, já no banco)
+function telaConfirmarCpf() {
+  const c = st.ctx.confirmarCpf || {};
+  const bloq = c.bloqueado_ate && new Date(c.bloqueado_ate) > new Date();
+  return `<div class="shell"><div class="login"><div class="card">
+    ${marca()}
+    <div class="stack" style="gap:6px"><h1>Confirme que é você</h1><p class="muted">Digite o seu CPF. Pedimos isso de tempos em tempos para quem entra com e-mail, para garantir que o login está com a pessoa certa.</p></div>
+    <form class="form" id="form-cpf" novalidate>
+      <label class="field">CPF<input type="text" id="cpf-conf" inputmode="numeric" autocomplete="off" placeholder="000.000.000-00" ${bloq ? "disabled" : ""}></label>
+      ${bloq ? `<div class="callout bad" role="alert">Muitas tentativas erradas. Tente de novo depois das <b class="num">${fmtHora(c.bloqueado_ate)}</b>.</div>` : ""}
+      <div class="callout bad" id="cpf-erro" role="alert" ${c.erro ? "" : "hidden"}>${esc(c.erro || "")}</div>
+      <button class="btn btn-primary" type="submit" ${bloq ? "disabled" : ""}>Confirmar</button>
+    </form>
+    <button class="btn btn-ghost btn-sm" id="sair">Sair</button>
+  </div></div></div>`;
+}

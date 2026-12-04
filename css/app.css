@@ -60,11 +60,12 @@ p { margin: 0; }
 .who { display: flex; align-items: center; gap: 8px; min-width: 0; }
 .who-name { font-weight: 600; font-size: .9rem; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 28vw; }
 @media (max-width: 420px) { .who .chip { display: none; } }
-main { flex: 1; display: flex; flex-direction: column; gap: 16px; padding-bottom: calc(90px + env(safe-area-inset-bottom, 0px)); }
+/* Abas no topo (fixas ao rolar): o selo que a hospedagem coloca no canto de baixo não cobre mais os ícones.
+   O fim da página tem uma folga para o selo não cobrir o último botão. */
+main { flex: 1; display: flex; flex-direction: column; gap: 16px; padding-bottom: calc(72px + env(safe-area-inset-bottom, 0px)); }
 
-.tabs { position: fixed; left: 0; right: 0; bottom: 0; z-index: 5; background: var(--surface); border-top: 1px solid var(--line);
-  display: flex; justify-content: center;
-  padding: 6px max(8px, env(safe-area-inset-right, 0px)) calc(6px + env(safe-area-inset-bottom, 0px)) max(8px, env(safe-area-inset-left, 0px)); }
+.tabs { position: sticky; top: env(safe-area-inset-top, 0px); z-index: 5; background: var(--surface); border: 1px solid var(--line); border-radius: 12px;
+  display: flex; justify-content: center; padding: 4px 6px; }
 .tabs-in { display: flex; gap: 4px; width: 100%; max-width: 720px; }
 .tab { flex: 1; min-width: 0; border: 0; background: none; padding: 8px 4px; border-radius: 10px; cursor: pointer;
   display: flex; flex-direction: column; align-items: center; gap: 2px; font-size: .72rem; font-weight: 600; color: var(--muted); }
@@ -73,8 +74,7 @@ main { flex: 1; display: flex; flex-direction: column; gap: 16px; padding-bottom
 .tab .badge { position: absolute; transform: translate(12px, -4px); }
 .tab-ico { position: relative; display: inline-flex; }
 @media (min-width: 900px) {
-  .tabs { position: sticky; top: env(safe-area-inset-top, 0px); bottom: auto; border: 1px solid var(--line); border-radius: 12px; }
-  main { padding-bottom: 40px; }
+  main { padding-bottom: 72px; }
   .tab { flex-direction: row; justify-content: center; gap: 8px; font-size: .85rem; }
   .tab svg { width: 18px; height: 18px; }
 }
@@ -244,7 +244,8 @@ input:focus, select:focus, textarea:focus { outline: 2px solid var(--accent); ou
 .punch-grid.secundario .punch { min-height: 64px; padding: 12px; }
 .ultima { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; font-size: .9rem; }
 .cam { position: relative; border-radius: 12px; overflow: hidden; background: #000; aspect-ratio: 4 / 3; display: grid; place-items: center; }
-.cam video, .cam img { width: 100%; height: 100%; object-fit: cover; display: block; }
+.cam video, .cam img { width: 100%; height: 100%; object-fit: contain; display: block; }
+.cam video.espelhado { transform: scaleX(-1); }
 .passo { display: grid; grid-template-columns: 28px 1fr; gap: 10px; align-items: start; padding: 10px 12px; border: 1px solid var(--line); border-radius: 12px; }
 .passo svg { width: 22px; height: 22px; margin-top: 2px; }
 .passo.ok { border-color: var(--ok); background: var(--ok-soft); }

@@ -21,7 +21,7 @@ function criarDemo() {
     id: "emp-" + cod, razao_social: nome + " LTDA (exemplo)", documento: "1122233300" + String(1000 + i * 7).slice(-4),
     local_prestacao: cidade, codigo: cod, conglomerado: "YELLOW",
     local: { id: "loc-" + cod, empresa_id: "emp-" + cod, nome: nome, codigo_externo: cod, endereco: cidade,
-      latitude: lat, longitude: lon, raio_metros: 50, origem_coordenada: i < 2 ? "calibracao" : "endereco",
+      latitude: lat, longitude: lon, raio_metros: 20, origem_coordenada: i < 2 ? "calibracao" : "endereco",
       calibrado_em: i < 2 ? "2026-11-30T14:10:00Z" : null },
   }));
   const S = {
@@ -57,6 +57,7 @@ function criarDemo() {
     ].map(comCarga),
     agendaJ: [],
     escalas: [],
+    horarios: {}, pausasOcultas: {},
   };
   const diasAtras = (n) => { const d = new Date(hojeISO() + "T12:00:00-03:00"); d.setDate(d.getDate() - n); return d.toLocaleDateString("sv-SE", { timeZone: TZ }); };
   const novoFunc = (o) => { const f = { id: uid(), user_id: uid(), data_desligamento: null, gestor_id: null, jornada_id: "jor-44", inicio_banco_horas: diasAtras(13), ...o }; S.funcionarios.push(f); return f; };
@@ -86,6 +87,7 @@ function criarDemo() {
   const podeVer = (f) => f.user_id === S.sessao || ["rh", "auditor", "gestor"].includes(papelEm(f.empresa_id));
   const ehSuper = () => S.perfis.some((p) => p.user_id === S.sessao && p.perfil === "SUPER_ADMIN");
   const meuFunc = () => S.funcionarios.find((f) => f.user_id === S.sessao);
+  const podeGerir = (f) => { if (!f || f.user_id === S.sessao || !["gestor", "rh"].includes(papelEm(f.empresa_id))) erro("Só o gestor ou o RH da loja ajustam este colaborador."); };
   const erro = (m) => { throw new Error(m); };
 
   function classificar(func, geo, viagem) {
@@ -173,6 +175,17 @@ function criarDemo() {
       almoco_inicio: v.folga ? null : v.almoco_inicio || null, almoco_fim: v.folga ? null : v.almoco_fim || null, observacao: v.observacao || null });
   };
   // Mesma regra da função app_ponto_apuracao do banco
+  // Regras de marcação (mesma conferência do banco, migração 19)
+  function conferirDemo(f, de, ate) {
+    const out = []; const ocultas = new Set(S.pausasOcultas[f.id] || []);
+    for (let d = de; d <= ate; d = somaDias(d, 1)) {
+      const regs = S.registros.filter((r) => r.funcionario_id === f.id && diaChave(r.marcado_em) === d);
+      if (!regs.length) continue;
+      const esc_ = S.escalas.find((e) => e.funcionario_id === f.id && e.data === d);
+      out.push(...conferirDia(regs, horarioRefDia(esc_, S.horarios[f.id]), !!esc_?.folga, ocultas));
+    }
+    return out;
+  }
   function apurar(f, de, ate) {
     const jornadaDia = (d) => S.jornadas.find((x) => x.id === jornadaEm(f, d, S.agendaJ)) || S.jornadas[0];
     const hoje = hojeISO(); const out = [];
@@ -203,7 +216,9 @@ function criarDemo() {
       if (cal) { abono = cal.minutos_abonados ?? bruto; motivo = (cal.tipo === "feriado" ? "Feriado: " : "Abono: ") + cal.nome; }
       if (at) { abono += at.minutos_por_dia ?? bruto; motivo = [motivo, "Atestado médico"].filter(Boolean).join(" + "); }
       abono = Math.min(abono, bruto); const prev = bruto - abono;
-      const linha = { data: d, previsto_min: bruto, abonado_min: abono, motivo_abono: motivo, trabalhado_min: Math.round(trab + pago), pausa_paga_min: Math.round(pago), marcacoes: marc.length };
+      // Café acima do limite do dia não conta como trabalhado (tempo fora do quiosque)
+      const exc = Math.min(Math.round(pago), conferirDemo(f, d, d).filter((c) => c.regra === "cafe_excedido").reduce((a, c) => a + c.minutos, 0));
+      const linha = { data: d, previsto_min: bruto, abonado_min: abono, motivo_abono: motivo, trabalhado_min: Math.round(trab + pago) - exc, pausa_paga_min: Math.round(pago) - exc, marcacoes: marc.length, cafe_excedente_min: exc };
       if (d === hoje) Object.assign(linha, { saldo_min: 0, situacao: "em_andamento" });
       else if (!marc.length) Object.assign(linha, { saldo_min: -prev, situacao: prev > 0 ? "falta" : abono > 0 ? (at ? "atestado" : cal?.tipo === "feriado" ? "feriado" : "abono") : "folga" });
       else { let s = linha.trabalhado_min - prev; if (Math.abs(s) <= j.tolerancia_min) s = 0;
@@ -261,7 +276,19 @@ function criarDemo() {
       return r;
     },
     async urlFoto(r) { return r.foto_url || null; },
-    async motivos() { return MOTIVOS_PADRAO; },
+    async motivos() { const f = meuFunc(); const oc = S.pausasOcultas[f?.id] || []; return MOTIVOS_PADRAO.filter((m) => !oc.includes(m.codigo)); },
+    async motivosDe(id) { const f = S.funcionarios.find((x) => x.id === id); if (!f || !podeVer(f)) erro("Sem permissão.");
+      const oc = S.pausasOcultas[id] || []; return MOTIVOS_PADRAO.map((m) => ({ ...m, visivel: !oc.includes(m.codigo) })); },
+    async definirPausas(id, codigos) { const f = S.funcionarios.find((x) => x.id === id); podeGerir(f);
+      S.pausasOcultas[id] = MOTIVOS_PADRAO.map((m) => m.codigo).filter((c) => c !== "almoco" && !codigos.includes(c)); },
+    async horarioPadrao(id) { const f = S.funcionarios.find((x) => x.id === id); if (!f || !podeVer(f)) erro("Sem permissão."); return S.horarios[id] || null; },
+    async definirHorario(id, ini, fim) { const f = S.funcionarios.find((x) => x.id === id); podeGerir(f);
+      if (!!ini !== !!fim) erro("Informe a entrada e a saída."); if (ini && fim <= ini) erro("A saída precisa ser depois da entrada, no mesmo dia.");
+      if (ini) S.horarios[id] = { inicio: ini, fim }; else delete S.horarios[id]; },
+    async regrasMarcacao() { return [{ empresa_id: null, ...REGRAS_MARCACAO_PADRAO }]; },
+    async conferir(id, de, ate) { const f = S.funcionarios.find((x) => x.id === id); if (!f || !podeVer(f)) erro("Sem permissão."); return conferirDemo(f, de, ate); },
+    async cpfSituacao() { return { precisa: false }; },
+    async confirmarCpf() { return { ok: true }; },
     async jornadas() { return S.jornadas; },
     async saldos() {
       return S.funcionarios.filter(podeVer).map((f) => {
@@ -270,7 +297,7 @@ function criarDemo() {
         const lanc = S.banco.filter((b) => b.funcionario_id === f.id && b.data <= hojeISO()).reduce((s, b) => s + b.minutos, 0);
         return { funcionario_id: f.id, saldo_min: apurado + lanc, apurado_min: apurado, lancamentos_min: lanc,
           faltas: ap.filter((x) => x.situacao === "falta").length, dias_incompletos: ap.filter((x) => x.situacao === "incompleto").length,
-          apurado_desde: [f.inicio_banco_horas, f.data_admissao].sort().pop() };
+          apurado_desde: [f.inicio_banco_horas, f.data_admissao].sort().pop(), cafe_excedente_min: ap.reduce((s, x) => s + (x.cafe_excedente_min || 0), 0) };
       });
     },
     async apuracao(id, de, ate) { const f = S.funcionarios.find((x) => x.id === id); if (!f || !podeVer(f)) erro("Sem permissão."); return apurar(f, de, ate); },
@@ -500,6 +527,26 @@ function criarDemo() {
       return conferirEscalaLocal(f, de, ate, S.escalas.filter((e) => e.funcionario_id === funcId), S.instrumentos || [], S.calendario);
     },
     async registrosPorIds(ids) { return S.registros.filter((r) => ids.includes(r.id) && podeVer(S.funcionarios.find((f) => f.id === r.funcionario_id))); },
+    async sugestaoCalibracao(localId) {
+      const l = S.locais.find((x) => x.id === localId);
+      const pts = S.registros.filter((r) => r.latitude != null && (r.precisao_m ?? 99) <= 30 && !r.em_viagem && S.funcionarios.find((f) => f.id === r.funcionario_id)?.local_padrao_id === localId);
+      if (!pts.length) return { marcacoes: 0, colaboradores: 0, latitude: null };
+      const med = (a) => { const o = a.slice().sort((x, y) => x - y); return o[Math.floor(o.length / 2)]; };
+      const mlat = med(pts.map((p) => +p.latitude)), mlon = med(pts.map((p) => +p.longitude));
+      const perto = pts.filter((p) => distanciaM(+p.latitude, +p.longitude, mlat, mlon) <= 60);
+      const lat = perto.reduce((a, p) => a + +p.latitude, 0) / perto.length, lon = perto.reduce((a, p) => a + +p.longitude, 0) / perto.length;
+      const ds = perto.map((p) => distanciaM(+p.latitude, +p.longitude, lat, lon)).sort((a, b) => a - b);
+      return { latitude: lat, longitude: lon, marcacoes: perto.length, colaboradores: new Set(perto.map((p) => p.funcionario_id)).size,
+        dispersao_m: ds[Math.floor(ds.length * 0.8)] || 0, distancia_atual_m: l.latitude != null ? distanciaM(lat, lon, l.latitude, l.longitude) : null };
+    },
+    async aplicarSugestao(localId) {
+      const l = S.locais.find((x) => x.id === localId); if (!["gestor", "rh"].includes(papelEm(l.empresa_id))) erro("Só gestor ou RH da empresa calibra o local.");
+      const s = await this.sugestaoCalibracao(localId);
+      if (s.marcacoes < 5) erro("Ainda não há marcações suficientes nesta loja (mínimo 5 com GPS bom).");
+      if (s.dispersao_m > 30) erro("As marcações estão muito espalhadas. Calibre no local.");
+      Object.assign(l, { latitude: s.latitude, longitude: s.longitude, origem_coordenada: "calibracao", calibrado_em: new Date().toISOString() });
+    },
+    async salvarRaio(localId, raio) { const l = S.locais.find((x) => x.id === localId); if (papelEm(l.empresa_id) !== "rh") erro("Só Admin da loja muda o raio."); l.raio_metros = raio; },
     async calibrar(localId, geo) {
       if (geo.acc > 30) erro(`Precisão do GPS insuficiente (${Math.round(geo.acc)} m; máximo 30 m). Tente perto da porta ou da vitrine.`);
       Object.assign(S.locais.find((l) => l.id === localId), { latitude: geo.lat, longitude: geo.lon, origem_coordenada: "calibracao", calibrado_em: new Date().toISOString() });

@@ -9,9 +9,10 @@ function telaColaboradores() {
   const loja = (id) => st.ctx.locais.find((l) => l.id === id)?.nome || "—";
   const gestor = (id) => st.cols.find((c) => c.id === id)?.nome;
   return `<div class="section-head"><div><h1>Colaboradores</h1><p class="muted small">${nAt} ativos · ${nIn} inativos</p></div>
-    <button class="btn btn-primary" id="novo-col">+ Novo colaborador</button></div>
+    ${ehRH() ? `<button class="btn btn-primary" id="novo-col">+ Novo colaborador</button>` : ""}</div>
+  ${ehRH() ? "" : `<p class="small muted">Como gestor, você ajusta o horário de entrada e saída e as pausas que aparecem para cada pessoa. Cadastro e acesso ficam com o RH.</p>`}
   ${falhaBox("cols", "Não foi possível carregar os colaboradores.")}
-  ${cartaoTransicao()}
+  ${ehRH() ? cartaoTransicao() : ""}
   <div class="row">
     <input type="search" class="search" id="busca-col" placeholder="Buscar por nome, CPF ou matrícula" value="${esc(st.buscaCol)}" aria-label="Buscar colaborador">
     <div class="seg" role="group" aria-label="Situação">${[["ativos", "Ativos"], ["inativos", "Inativos"], ["todos", "Todos"]].map(([k, n]) => `<button data-fcol="${k}" aria-pressed="${st.filtroCol === k}">${n}</button>`).join("")}</div>
@@ -37,6 +38,7 @@ function opcoesGestores(sel, excluir) {
   return `<option value="">Sem gestor</option>` + g.map((c) => `<option value="${c.id}" ${c.id === sel ? "selected" : ""}>${esc(c.nome)}</option>`).join("");
 }
 function formColaborador(f) {
+  if (f && !ehRHda(f.empresa_id)) return formRegrasGestor(f);
   const novo = !f;
   f = f || { papel: "funcionario", perfil: "VENDEDOR", data_admissao: hojeISO() };
   const souEu = !novo && f.user_id === st.ctx.user_id;
@@ -76,6 +78,8 @@ function formColaborador(f) {
     ${novo ? "" : `<label class="field" id="c-jdata-box" hidden>Nova jornada vale a partir de <span class="hint">os dias anteriores não mudam</span><input type="date" id="c-jdata" value="${hojeISO()}" min="${hojeISO()}"></label>`}
     ${proxJ ? `<p class="small muted">Mudança agendada: ${esc(jornadaPorId(proxJ.jornada_id)?.nome || "")} a partir de ${fmtDataISO(proxJ.a_partir_de)}.</p>` : ""}
     <label class="field">Gestor <span class="hint">aprova viagens e saídas combinadas</span><select id="c-gestor">${opcoesGestores(f.gestor_id, f.id)}</select></label>
+    ${novo ? `<p class="small muted">Horário de entrada e saída e as pausas que aparecem para a pessoa são ajustados depois de cadastrar.</p>`
+      : souEu ? "" : `<div class="stack" id="c-regras" data-id="${f.id}" style="gap:10px"><p class="small muted">Carregando horário e pausas…</p></div>`}
     <div class="callout bad" id="c-erro" role="alert" hidden></div>
     <button class="btn btn-primary" type="submit">${novo ? "Cadastrar colaborador" : "Salvar alterações"}</button>
   </form>
@@ -149,4 +153,47 @@ function telaTransicao(dataSel) {
     <div class="list">${futuras.map((a) => `<div class="li"><span style="min-width:0"><span class="li-title">${esc(nomeF(a.funcionario_id))}</span>
       <span class="li-meta"><span class="num">a partir de ${fmtDataISO(a.a_partir_de)}</span><span>${esc(jornadaPorId(a.jornada_id)?.nome || "")}</span></span></span>
       ${rhEm.has(a.empresa_id) ? `<button class="btn btn-sm btn-ghost btn-danger" data-cancelar-jornada="${a.id}">Cancelar</button>` : ""}</div>`).join("")}</div></div>` : ""}`;
+}
+
+/* ---------- Horário padrão e pausas do colaborador (migração 19) ---------- */
+async function carregarRegrasColab(id) {
+  const box = $("#c-regras"); if (!box || box.dataset.id !== id) return;
+  try {
+    const [h, ms] = await Promise.all([api.horarioPadrao(id), api.motivosDe(id)]);
+    if ($("#c-regras")?.dataset.id !== id) return;
+    box.dataset.ok = "1";
+    box.innerHTML = `<h3 style="margin:0">Horário e pausas</h3>
+      <div class="form-grid"><label class="field">Entrada <span class="hint">vazio = sem horário fixo</span><input type="time" id="c-h-ini" value="${esc(hhmm(h?.inicio))}"></label>
+        <label class="field">Saída<input type="time" id="c-h-fim" value="${esc(hhmm(h?.fim))}"></label></div>
+      <p class="small muted">Vale nos dias sem escala. A escala do dia, quando existe, vale sobre este horário. Entrada a mais de ${REGRAS_MARCACAO_PADRAO.tolerancia_entrada_min} min do horário vai para a conferência do gestor.</p>
+      <fieldset class="stack" style="gap:6px;border:0;padding:0;margin:0"><legend class="small"><b>Pausas que aparecem para esta pessoa</b></legend>
+        ${ms.map((m) => `<label class="row small" style="gap:8px"><input type="checkbox" class="c-pausa" value="${esc(m.codigo)}" ${m.visivel ? "checked" : ""} ${m.codigo === "almoco" ? "disabled" : ""}>
+          ${esc(m.nome)}${m.codigo === "almoco" ? ' <span class="muted">(sempre)</span>' : ""}</label>`).join("")}</fieldset>`;
+    box.dataset.pausas = ms.filter((m) => m.visivel).map((m) => m.codigo).sort().join(",");
+    box.dataset.horario = `${hhmm(h?.inicio)}-${hhmm(h?.fim)}`;
+  } catch (e) {
+    box.innerHTML = `<div class="callout ${e.integracaoAusente ? "warn" : "bad"} small">${esc(e.integracaoAusente ? `Horário e pausas por colaborador ainda não estão no banco (${e.integracaoAusente}).` : e.message)}</div>`;
+  }
+}
+// Salva só o que mudou. Devolve a mensagem de erro, se houver.
+async function salvarRegrasColab(id) {
+  const box = $("#c-regras"); if (!box || box.dataset.ok !== "1") return null;
+  const ini = $("#c-h-ini").value, fim = $("#c-h-fim").value;
+  if (!!ini !== !!fim) return "Informe a entrada e a saída, ou deixe as duas vazias.";
+  if (ini && fim <= ini) return "A saída precisa ser depois da entrada, no mesmo dia.";
+  if (`${ini}-${fim}` !== box.dataset.horario) await api.definirHorario(id, ini || null, fim || null);
+  const pausas = [...document.querySelectorAll(".c-pausa")].filter((c) => c.checked || c.value === "almoco").map((c) => c.value).sort();
+  if (pausas.join(",") !== box.dataset.pausas) await api.definirPausas(id, pausas);
+  return null;
+}
+// Gestor (sem RH na loja): só horário padrão e pausas visíveis
+function formRegrasGestor(f) {
+  const souEu = f.user_id === st.ctx.user_id;
+  return `<div class="sheet-head"><div><div class="eyebrow">Horário e pausas</div><h2>${esc(f.nome)}</h2></div>
+    <button class="btn btn-ghost btn-sm" data-fechar aria-label="Fechar">${icon("x")}</button></div>
+  ${souEu ? `<div class="callout warn">Você não ajusta o próprio horário nem as próprias pausas. Peça a outro gestor ou ao RH.</div>`
+    : `<form class="form" id="form-regras" data-id="${f.id}" novalidate>
+      <div class="stack" id="c-regras" data-id="${f.id}" style="gap:10px"><p class="small muted">Carregando horário e pausas…</p></div>
+      <div class="callout bad" id="c-erro" role="alert" hidden></div>
+      <button class="btn btn-primary" type="submit">Salvar</button></form>`}`;
 }

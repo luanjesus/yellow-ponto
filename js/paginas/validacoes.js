@@ -4,7 +4,7 @@ function telaValidacoes() {
   const rh = ehRH();
   if (!rh && st.valAba === "atestados") st.valAba = "marcacoes";
   const nM = st.vals.filter((v) => v.validacao === "pendente").length, nA = atestadosParaDecidir().length, nC = correcoesParaDecidir().length;
-  const abas_ = `<div class="seg" role="group" aria-label="O que validar"><button data-val-aba="marcacoes" aria-pressed="${st.valAba === "marcacoes"}">Marcações (${nM})</button><button data-val-aba="correcoes" aria-pressed="${st.valAba === "correcoes"}">Correções (${nC})</button>${rh ? `<button data-val-aba="atestados" aria-pressed="${st.valAba === "atestados"}">Atestados (${nA})</button>` : ""}</div>`;
+  const abas_ = `<div class="seg" role="group" aria-label="O que validar"><button data-val-aba="marcacoes" aria-pressed="${st.valAba === "marcacoes"}">Marcações (${nM})</button><button data-val-aba="correcoes" aria-pressed="${st.valAba === "correcoes"}">Correções (${nC})</button><button data-val-aba="regras" aria-pressed="${st.valAba === "regras"}">Fora da regra${st.regrasVal ? ` (${st.regrasVal.length})` : ""}</button>${rh ? `<button data-val-aba="atestados" aria-pressed="${st.valAba === "atestados"}">Atestados (${nA})</button>` : ""}</div>`;
   const filtro = `<div class="seg" role="group" aria-label="Filtro"><button data-fval="pendente" aria-pressed="${st.filtroVal === "pendente"}">Pendentes</button><button data-fval="decididas" aria-pressed="${st.filtroVal !== "pendente"}">Decididas</button></div>`;
   if (st.valAba === "atestados") {
     const at = st.filtroVal === "pendente" ? atestadosParaDecidir() : st.atestados.filter((a) => a.situacao !== "pendente" && !(st.ctx.meusIds || []).includes(a.funcionario_id));
@@ -12,6 +12,20 @@ function telaValidacoes() {
       <div class="row">${abas_}${filtro}</div>
       ${falhaBox("horas", "Não foi possível carregar os atestados.")}
       ${at.length ? listaAtestados(at, true) : `<div class="card empty"><p>${st.filtroVal === "pendente" ? "Nenhum atestado para analisar." : "Nenhum atestado decidido ainda."}</p></div>`}`;
+  }
+  if (st.valAba === "regras") {
+    if (st.regrasVal === undefined && !st.regrasValCarregando) setTimeout(carregarRegrasVal);
+    const rv = st.regrasVal || [];
+    return `<div class="section-head"><div><h1>Validações</h1><p class="muted small">Marcações dos últimos 7 dias fora das regras da loja: entrada a mais de 10 min do horário, almoço antes de 1h30 ou com menos de 55 min, café fora da tarde ou acima de 15 min no dia, pausa não liberada e marcações seguidas. Nada foi bloqueado: a marcação vale; o café acima do limite não conta como trabalhado.</p></div></div>
+      <div class="row">${abas_}</div>
+      ${st.regrasValErro ? `<div class="callout ${st.regrasValErro.integracaoAusente ? "warn" : "bad"} small">${esc(st.regrasValErro.message)}</div>`
+        : st.regrasVal === undefined ? `<div class="card empty"><p>Conferindo as marcações…</p></div>`
+        : rv.length ? `<div class="stack">${rv.map((c) => `<article class="card stack" style="gap:4px">
+            <div class="row" style="justify-content:space-between"><h3>${esc(nomeCol(c.funcionario_id))}</h3><span class="chip warn">${esc(NOMES_REGRA[c.regra] || c.regra)}</span></div>
+            <p class="small muted">${esc(fmtDataLonga(c.marcado_em))} · <span class="mono">${fmtHora(c.marcado_em)}</span> · ${esc(TIPOS[c.tipo]?.nome || c.tipo)}${c.motivo_pausa ? ` · ${esc(motivoNome(c.motivo_pausa))}` : ""}</p>
+            <p class="small">${esc(c.mensagem)}</p></article>`).join("")}</div>`
+        : `<div class="card empty"><p>Nenhuma marcação fora da regra nos últimos 7 dias.</p></div>`}
+      <button class="btn btn-sm btn-ghost" id="regras-recarregar">Conferir de novo</button>`;
   }
   if (st.valAba === "correcoes") {
     const meus = st.ctx.meusIds || [];
@@ -48,3 +62,18 @@ function cartaoValidacao(v) {
   </article>`;
 }
 
+
+// Conferência das regras de marcação da equipe (migração 19), últimos 7 dias
+async function carregarRegrasVal() {
+  st.regrasValCarregando = true; st.regrasValErro = null;
+  const de = somaDias(hojeISO(), -7), ate = hojeISO(); const meus = st.ctx.meusIds || [];
+  try {
+    const out = [];
+    for (const c of (st.cols || []).filter((x) => ativo(x) && !meus.includes(x.id))) {
+      (await api.conferir(c.id, de, ate)).forEach((x) => out.push({ ...x, funcionario_id: c.id }));
+    }
+    st.regrasVal = out.sort((a, b) => String(b.marcado_em).localeCompare(String(a.marcado_em)));
+  } catch (e) { st.regrasVal = []; st.regrasValErro = e; }
+  st.regrasValCarregando = false;
+  if (st.tela === "validacoes") render();
+}

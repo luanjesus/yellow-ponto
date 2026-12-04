@@ -31,7 +31,7 @@ function abrirComprovante(r, novo = false, extra = {}) {
         <dt>Hora</dt><dd class="mono">${fmtHoraSeg(r.marcado_em)}</dd>
         <dt>Marcação</dt><dd>${esc(TIPOS[r.tipo]?.nome || r.tipo)}</dd>
         ${r.motivo_pausa ? `<dt>Motivo</dt><dd>${esc(motivoNome(r.motivo_pausa))}</dd>` : ""}
-        <dt>Localização</dt><dd><span class="chip ${sit.cls}">${esc(sit.nome)}</span>${loja ? ` <span class="small muted">${esc(loja.nome)}${r.distancia_m != null ? ` · ${Math.round(r.distancia_m)} m` : ""}</span>` : ""}</dd>
+        <dt>Localização</dt><dd><span class="chip ${sit.cls}">${esc(sit.nome)}</span>${loja ? ` <span class="small muted">${esc(loja.nome)}${r.distancia_m != null && !["na_loja", "local_habitual"].includes(r.situacao_geo) ? ` · ${Math.round(r.distancia_m)} m` : ""}</span>` : ""}</dd>
         <dt>Situação</dt><dd>${chipStatus(r)}</dd>
       </dl>
       ${r.foto_path ? `<div style="padding:0 14px 14px"><div class="eyebrow" style="margin-bottom:6px">Foto do local</div><div id="comp-foto" class="small muted">Carregando foto…</div></div>` : `<div style="padding:0 14px 14px" class="small muted">Marcação sem foto.</div>`}
@@ -70,7 +70,7 @@ function pararCamera() { camStream?.getTracks().forEach((t) => t.stop()); camStr
 /* ---------- Foto do local ---------- */
 async function prepararFoto(file) {
   const bmp = await createImageBitmap(file);
-  const esc_ = Math.min(1, 1280 / Math.max(bmp.width, bmp.height));
+  const esc_ = Math.min(1, 1600 / Math.max(bmp.width, bmp.height));
   const c = document.createElement("canvas"); c.width = Math.round(bmp.width * esc_); c.height = Math.round(bmp.height * esc_);
   c.getContext("2d").drawImage(bmp, 0, 0, c.width, c.height);
   const blob = await new Promise((res) => c.toBlob(res, "image/jpeg", 0.8));

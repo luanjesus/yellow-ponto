@@ -2,17 +2,37 @@
 /* ---------- Lojas (gestor/RH) ---------- */
 function telaLojas() {
   const podeCal = (l) => st.ctx.perfis.some((p) => p.empresa_id === l.empresa_id && ["gestor", "rh"].includes(p.papel));
-  return `<div class="section-head"><div><h1>Lojas</h1><p class="muted small">Raio de ${50} m. Para acertar a posição, vá até a loja e toque em “Calibrar aqui”.</p></div></div>
+  if (st.sugCal === undefined && !st.sugCalCarregando) setTimeout(carregarSugestoesCal);
+  return `<div class="section-head"><div><h1>Lojas</h1><p class="muted small">Raio padrão de 20 m em volta do quiosque. A posição se ajusta pelas marcações dos colaboradores na própria loja: confira a sugestão e toque em “Usar esta posição”. Também dá para calibrar no local.</p></div></div>
   <section class="card" style="padding-block:4px"><div class="list">
-    ${st.ctx.locais.map((l) => `<div class="li"><span style="min-width:0"><span class="li-title">${esc(l.nome)}</span>
+    ${st.ctx.locais.map((l) => `<div class="li" style="flex-wrap:wrap"><span style="min-width:0"><span class="li-title">${esc(l.nome)}</span>
       <span class="li-meta">${l.codigo_externo ? `<span>${esc(l.codigo_externo)}</span>` : ""}<span>${esc(l.endereco || "")}</span><span>Raio ${l.raio_metros} m</span>${(() => { const e = st.ctx.empresas.find((x) => x.id === l.empresa_id); return e?.documento ? `<span class="mono">CNPJ ${fmtCNPJ(e.documento)}</span>` : ""; })()}
-      ${l.latitude == null ? `<span class="chip bad">Sem coordenada</span>` : l.origem_coordenada === "calibracao" ? `<span class="chip ok">Calibrada${l.calibrado_em ? " em " + fmtData(l.calibrado_em) : ""}</span>` : `<span class="chip warn">Pelo endereço</span>`}</span></span>
+      ${l.latitude == null ? `<span class="chip bad">Sem coordenada</span>` : l.origem_coordenada === "calibracao" ? `<span class="chip ok">Calibrada${l.calibrado_em ? " em " + fmtData(l.calibrado_em) : ""}</span>` : `<span class="chip warn">Pelo endereço</span>`}</span>
+      ${podeCal(l) ? blocoSugestaoCal(l) : ""}
+      ${ehRHda(l.empresa_id) ? `<span class="row small" style="gap:6px;margin-top:6px"><label for="raio-${l.id}">Raio (m)</label><input type="number" id="raio-${l.id}" min="10" max="1000" step="1" value="${l.raio_metros}" style="width:84px"><button class="btn btn-sm btn-ghost" data-salvar-raio="${l.id}">Salvar raio</button></span>` : ""}</span>
       ${podeCal(l) ? `<button class="btn btn-sm" data-calibrar="${l.id}">${icon("pin")} Calibrar aqui</button>` : ""}</div>`).join("")}
   </div></section>
-  <p class="small muted">A posição pelo endereço pode errar dezenas de metros em shopping. Enquanto a loja não for calibrada, marcações aprovadas no mesmo ponto ensinam o sistema: depois de 5 aprovações, aquele ponto passa a valer sozinho.</p>
+  <p class="small muted">A sugestão usa a mediana das marcações dos últimos 60 dias com GPS bom (até 30 m de precisão), sem viagem, de quem tem a loja como padrão, e descarta pontos a mais de 60 m. Precisa de pelo menos 5 marcações.</p>
   ${blocoAcordos()}`;
 }
-
+function blocoSugestaoCal(l) {
+  if (st.sugCalErro) return `<span class="small muted" style="display:block;margin-top:6px">${esc(st.sugCalErro)}</span>`;
+  const s = (st.sugCal || {})[l.id];
+  if (!s) return st.sugCal === undefined ? `<span class="small muted" style="display:block;margin-top:6px">Calculando a posição pelas marcações…</span>` : "";
+  if (!s.marcacoes || s.latitude == null) return `<span class="small muted" style="display:block;margin-top:6px">Ainda sem marcações com GPS bom para sugerir a posição.</span>`;
+  const pouco = s.marcacoes < 5, espalhado = s.dispersao_m > 30, igual = s.distancia_atual_m != null && s.distancia_atual_m < 3;
+  return `<span class="stack small" style="gap:4px;margin-top:6px"><span><b>Pelas marcações:</b> ${s.marcacoes} ${s.marcacoes === 1 ? "marcação" : "marcações"} de ${s.colaboradores} ${s.colaboradores === 1 ? "pessoa" : "pessoas"}, espalhadas em até ${Math.round(s.dispersao_m)} m${s.distancia_atual_m != null ? `, a ${Math.round(s.distancia_atual_m)} m da posição atual` : ""}.</span>
+    ${igual ? `<span class="muted">A posição atual já está de acordo.</span>` : pouco ? `<span class="muted">Faltam ${5 - s.marcacoes} para poder usar.</span>` : espalhado ? `<span class="muted">Muito espalhadas para usar; calibre no local.</span>`
+      : `<span><button class="btn btn-sm btn-primary" data-usar-sugestao="${l.id}">Usar esta posição</button></span>`}</span>`;
+}
+async function carregarSugestoesCal() {
+  st.sugCalCarregando = true; st.sugCalErro = null; const out = {};
+  try {
+    for (const l of st.ctx.locais.filter((x) => st.ctx.perfis.some((p) => p.empresa_id === x.empresa_id && ["gestor", "rh"].includes(p.papel)))) out[l.id] = await api.sugestaoCalibracao(l.id);
+    st.sugCal = out;
+  } catch (e) { st.sugCal = {}; st.sugCalErro = e.integracaoAusente ? `Sugestão pelas marcações ainda não está no banco (${e.integracaoAusente}).` : e.message; }
+  st.sugCalCarregando = false; if (st.tela === "lojas") render();
+}
 
 /* =====================================================================
    Regras de jornada e exceções por acordo (ACT) ou convenção coletiva (CCT)

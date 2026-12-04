@@ -45,13 +45,14 @@ document.addEventListener("click", async (ev) => {
     if (d.gerar) { await gerarArquivo(d.gerar); return; }
     if (t.id === "exp-baixar") { baixarArquivo(); return; }
     if (d.fechar !== undefined) { fecharPainel(); return; }
-    if (t.id === "geo-tentar") { atualizarGPS(true); return; }
+    if (t.id === "geo-tentar") { if (st.geoNegado) recarregarRetomando(null); else atualizarGPS(true); return; }
+    if (t.id === "regras-recarregar") { st.regrasVal = undefined; render(); return; }
     if (d.fotoExemplo !== undefined && st.marc) { st.marc.foto = await fotoExemplo(); pararCamera(); st.marc.cam = "feita"; atualizarPainelMarcar(); return; }
     if (d.punch === "inicio_intervalo" && !d.motivo) { abrirPainel(escolherMotivo()); return; }
-    if (d.punch) { if (!st.enviando) await iniciarMarcacao(d.punch, d.motivo); return; }
+    if (d.punch) { if (!st.enviando) await iniciarMarcacao(d.punch, d.motivo, d.confirmado === "1"); return; }
     if (t.id === "marc-continuar") { comecarCaptura(); return; }
-    if (t.id === "gps-tentar") { lerLocalMarcacao(); return; }
-    if (t.id === "cam-tentar") { abrirCamera(); return; }
+    if (t.id === "gps-tentar") { tentarDeNovo("gps"); return; }
+    if (t.id === "cam-tentar") { tentarDeNovo("cam"); return; }
     if (t.id === "cam-foto") { await capturarFoto(); return; }
     if (t.id === "cam-outra") { st.marc.foto = null; abrirCamera(); return; }
     if (t.id === "marc-registrar") { await enviarMarcacao(true); return; }
@@ -92,7 +93,7 @@ document.addEventListener("click", async (ev) => {
     if (t.id === "av-abrir") { const fm = $("#form-aviso-dia"); fm.hidden = !fm.hidden; if (!fm.hidden) $("#av-nome").focus(); return; }
     if (d.removerAviso) { await api.removerDia(d.removerAviso); await recarregar("horas", "escala"); render(); abrirPainel(telaDiaEscala(d.f, d.d)); atualizarTotalEscala(); toast("Aviso removido"); return; }
     if (d.cancelarJornada) { await api.cancelarJornada(d.cancelarJornada); await recarregar("cols", "horas"); render(); abrirPainel(telaTransicao($("#t-data")?.value)); toast("Mudança cancelada"); return; }
-    if (d.col) { abrirPainel(formColaborador(st.cols.find((c) => c.id === d.col))); return; }
+    if (d.col) { abrirPainel(formColaborador(st.cols.find((c) => c.id === d.col))); carregarRegrasColab(d.col); return; }
     if (t.id === "criar-acesso") {
       const email = $("#acesso-email").value.trim().toLowerCase();
       if (email && !/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email)) { toast("E-mail inválido. Deixe vazio para entrar com o CPF."); return; }
@@ -113,11 +114,17 @@ document.addEventListener("click", async (ev) => {
     if (t.id === "inativar-sim") { await api.inativar(d.id, $("#c-desl").value); await recarregar("cols"); fecharPainel(); render(); toast("Colaborador inativado"); return; }
     if (t.id === "reativar") { await api.reativar(d.id); await recarregar("cols"); fecharPainel(); render(); toast("Colaborador reativado"); return; }
     if (t.id === "copiar-senha") { copiar(`Entrar em: ${location.href.split("#")[0]}\n${$("#senha-temp").closest("dl").querySelector("dt").textContent}: ${$("#senha-temp").closest("dl").querySelector("dd").textContent}\nSenha temporária: ${$("#senha-temp").textContent}`, "Login e senha copiados"); return; }
+    if (d.usarSugestao) { try { await api.aplicarSugestao(d.usarSugestao); } catch (e) { toast(e.message); return; }
+      await recarregar("ctx"); st.sugCal = undefined; render(); toast("Posição da loja atualizada"); return; }
+    if (d.salvarRaio) { const v = +$("#raio-" + d.salvarRaio).value;
+      if (!(v >= 10 && v <= 1000)) { toast("O raio vai de 10 a 1000 m."); return; }
+      try { await api.salvarRaio(d.salvarRaio, Math.round(v)); } catch (e) { toast(e.message); return; }
+      await recarregar("ctx"); render(); toast(`Raio de ${Math.round(v)} m salvo`); return; }
     if (d.calibrar) {
       let geo; t.disabled = true; t.textContent = "Lendo GPS…";
       try { geo = api.demo ? { lat: -21.1307, lon: -42.3665, acc: 7 } : await lerGPS(); }
       catch (e) { toast(e.message); render(); return; }
-      try { await api.calibrar(d.calibrar, geo); } catch (e) { toast(e.message); render(); return; } await recarregar("ctx"); render(); toast(`Loja calibrada (GPS ±${Math.round(geo.acc)} m)`); return;
+      try { await api.calibrar(d.calibrar, geo); } catch (e) { toast(e.message); render(); return; } await recarregar("ctx"); st.sugCal = undefined; render(); toast(`Loja calibrada (GPS ±${Math.round(geo.acc)} m)`); return;
     }
   } catch (e) { toast(e.message); const er = $("#c-erro"); if (er && $("#overlay")) { er.textContent = e.message; er.hidden = false; } if (ev.target.closest("[data-calibrar]")) render(); }
 });
@@ -192,15 +199,27 @@ document.addEventListener("submit", async (ev) => {
     st.carregando = false; render(); if (st.ctx && !st.ctx.desligado) atualizarGPS();
     return;
   }
+  if (ev.target.id === "form-cpf") {
+    const cpf = ($("#cpf-conf").value || "").replace(/\D/g, ""); const c = st.ctx.confirmarCpf;
+    if (cpf.length !== 11) { c.erro = "Digite os 11 números do CPF."; render(); return; }
+    const btn = ev.target.querySelector("button[type=submit]"); btn.disabled = true;
+    try {
+      const r = await api.confirmarCpf(cpf);
+      if (r?.ok) { st.ctx.confirmarCpf = null; await abrirTela(telaDoEndereco() || st.tela); toast("CPF confirmado"); atualizarGPS(); return; }
+      Object.assign(c, { bloqueado_ate: r?.bloqueado_ate || null, erro: r?.bloqueado_ate ? "" : `CPF não confere com o cadastro. ${r?.restantes ?? 0} ${r?.restantes === 1 ? "tentativa restante" : "tentativas restantes"}.` });
+    } catch (e) { c.erro = traduzErro(e); }
+    render(); return;
+  }
   if (ev.target.id === "form-login") {
     if (st.entrando) return;
     st.loginDigitado = $("#login-email").value; const senha = $("#login-senha").value;
-    if (!st.loginDigitado.trim() || !senha) { st.erroLogin = "Informe o CPF (ou e-mail) e a senha."; render(); return; }
+    if (!st.loginDigitado.trim() || !senha) { st.erroLogin = "Informe o e-mail (ou CPF) e a senha."; render(); return; }
     st.entrando = true; st.erroLogin = ""; render();
     try { await api.entrar(st.loginDigitado, senha); st.carregando = true; render(); await carregar(); st.loginDigitado = ""; }
     catch (e) { st.erroLogin = traduzErro(e); }
     st.entrando = false; st.carregando = false; render();
-    if (st.ctx && !st.ctx.precisaTrocarSenha && !st.ctx.desligado) atualizarGPS();
+    if (st.ctx && !st.ctx.precisaTrocarSenha && !st.ctx.desligado && !st.ctx.confirmarCpf) atualizarGPS();
+    if (st.ctx && !st.ctx.confirmarCpf) await abrirTela(telaDoEndereco() || st.tela);
     return;
   }
   if (ev.target.id === "form-atestado") {
@@ -289,6 +308,13 @@ document.addEventListener("submit", async (ev) => {
     catch (e) { btn.disabled = false; falha(e.message); }
     return;
   }
+  if (ev.target.id === "form-regras") {
+    const er = $("#c-erro"); er.hidden = true; const btn = ev.target.querySelector("button[type=submit]"); btn.disabled = true;
+    try { const m = await salvarRegrasColab(ev.target.dataset.id); if (m) { er.textContent = m; er.hidden = false; btn.disabled = false; return; }
+      fecharPainel(); toast("Horário e pausas salvos"); }
+    catch (e) { er.textContent = e.message; er.hidden = false; btn.disabled = false; }
+    return;
+  }
   if (ev.target.id === "form-col") {
     const id = ev.target.dataset.id; const er = $("#c-erro"); er.hidden = true;
     const dados = { nome: $("#c-nome").value, matricula: $("#c-mat").value.trim(), local_id: $("#c-loja").value, gestor_id: $("#c-gestor").value || null,
@@ -308,7 +334,11 @@ document.addEventListener("submit", async (ev) => {
         if (mudouJ) { const dj = $("#c-jdata").value; const pr = problemaJornada(jornadaPorId(sel.value), dj);
           if (!dj || dj < hojeISO()) { btn.disabled = false; return falha("A nova jornada vale de hoje em diante."); }
           if (pr) { btn.disabled = false; return falha(pr + "."); } }
+        const ini = $("#c-h-ini")?.value, fim = $("#c-h-fim")?.value;
+        if (ini !== undefined && (!!ini !== !!fim || (ini && fim <= ini))) { btn.disabled = false; return falha(!!ini !== !!fim ? "Informe a entrada e a saída, ou deixe as duas vazias." : "A saída precisa ser depois da entrada, no mesmo dia."); }
         await api.atualizarColaborador(id, { ...dados, jornada_id: null });
+        const erroRegras = await salvarRegrasColab(id).catch((e) => e.message);
+        if (erroRegras) { btn.disabled = false; return falha("Cadastro salvo, mas o horário e as pausas não: " + erroRegras); }
         if (mudouJ) await api.agendarJornada([id], sel.value, $("#c-jdata").value);
         await recarregar("cols", "ctx", "horas"); fecharPainel(); render(); toast("Alterações salvas");
       }
