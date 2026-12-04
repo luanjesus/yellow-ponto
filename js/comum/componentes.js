@@ -42,10 +42,13 @@ function abrirComprovante(r, novo = false, extra = {}) {
     ${faltando.length ? `<p class="small muted">Não veio do servidor: ${esc(faltando.join(", "))}. Os demais dados acima são os registrados.</p>` : ""}
     <div class="row">${r.hash ? `<button class="btn grow" id="copiar-hash" data-hash="${esc(r.hash)}">Copiar código</button>` : ""}<button class="btn btn-primary grow" data-fechar>Fechar</button></div>
     ${!novo && (st.ctx.meusIds || []).includes(r.funcionario_id) ? `<button class="btn btn-ghost btn-sm" data-corrigir-reg="${r.id}">Esta marcação está errada? Pedir correção</button>` : ""}`);
-  if (r.foto_path) api.urlFoto(r).then((u) => { const el = $("#comp-foto"); if (el) el.innerHTML = u ? `<img class="foto-mini" src="${esc(u)}" alt="Foto do local da marcação">` : "Foto indisponível."; })
-    .catch(() => { const el = $("#comp-foto"); if (el) el.textContent = "Foto indisponível."; });
+  if (r.foto_path) api.urlFoto(r).then((u) => { const el = $("#comp-foto"); if (el) el.innerHTML = u ? `<img class="foto-mini" src="${esc(u)}" alt="Foto do local da marcação">` : fotoAusenteTxt(r); })
+    .catch(() => { const el = $("#comp-foto"); if (el) el.textContent = fotoAusenteTxt(r); });
 }
 
+// As fotos ficam guardadas por 90 dias; depois o arquivo é apagado e fica só o código (SHA-256) na marcação
+const fotoAusenteTxt = (r) => (Date.now() - new Date(r.marcado_em).getTime() > 90 * 864e5)
+  ? "Foto apagada após 90 dias. A marcação e o código da foto continuam guardados." : "Foto indisponível.";
 /* ---------- Situação de cada marcação ---------- */
 // valida: não precisa de validação · pendente: aguarda o gestor · aprovada / rejeitada: já decidida
 function statusMarc(r) {
@@ -68,12 +71,13 @@ function falhaBox(area, txt) {
 let camStream = null;
 function pararCamera() { camStream?.getTracks().forEach((t) => t.stop()); camStream = null; }
 /* ---------- Foto do local ---------- */
+// Foto leve (cerca de 50 KB): no máximo 800 px no lado maior, JPEG qualidade 0,6. Mantém o enquadramento amplo.
 async function prepararFoto(file) {
   const bmp = await createImageBitmap(file);
-  const esc_ = Math.min(1, 1600 / Math.max(bmp.width, bmp.height));
+  const esc_ = Math.min(1, 800 / Math.max(bmp.width, bmp.height));
   const c = document.createElement("canvas"); c.width = Math.round(bmp.width * esc_); c.height = Math.round(bmp.height * esc_);
   c.getContext("2d").drawImage(bmp, 0, 0, c.width, c.height);
-  const blob = await new Promise((res) => c.toBlob(res, "image/jpeg", 0.8));
+  const blob = await new Promise((res) => c.toBlob(res, "image/jpeg", 0.6));
   const sha256 = [...new Uint8Array(await crypto.subtle.digest("SHA-256", await blob.arrayBuffer()))].map((x) => x.toString(16).padStart(2, "0")).join("");
   return { blob, sha256, url: URL.createObjectURL(blob) };
 }
